@@ -169,7 +169,7 @@ private let corpus: [JSONSchema] = [
             #"{"type":"string","format":"base64"}"#,
             #"{"type":"string","contentEncoding":"base32"}"#,
             #"{"type":"string","format":"uuid","contentEncoding":"base64"}"#,
-            #"{"type":"string","format":"reference-date"}"#,
+            #"{"type":"string","format":"seconds-since-2001"}"#,
             #"{"type":"number","format":"uuid"}"#,
             #"{"type":"number","format":"date-time"}"#,
             #"{"type":"number","contentEncoding":"base64"}"#,
@@ -192,7 +192,7 @@ private let corpus: [JSONSchema] = [
         #expect(JSONSchema.string(format: .uriReference).description == #"{"type":"string","format":"uri-reference"}"#)
         #expect(JSONSchema.string(format: .base64).description == #"{"type":"string","contentEncoding":"base64"}"#)
         #expect(JSONSchema.number().description == #"{"type":"number"}"#)
-        #expect(JSONSchema.number(format: .date).description == #"{"type":"number","format":"reference-date"}"#)
+        #expect(JSONSchema.number(format: .date).description == #"{"type":"number","format":"seconds-since-2001"}"#)
         #expect(JSONSchema.number(format: .decimal).description == #"{"type":"number","format":"decimal"}"#)
         #expect(JSONSchema.set(.string()).description == #"{"type":"array","items":{"type":"string"},"uniqueItems":true}"#)
         #expect(JSONSchema.dictionary(.integer()).description == #"{"type":"object","additionalProperties":{"type":"integer"}}"#)

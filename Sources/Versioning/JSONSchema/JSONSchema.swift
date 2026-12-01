@@ -53,8 +53,8 @@ extension JSONSchema {
         /// `Data`, written as `"contentEncoding": "base64"`.
         case base64
         /// A `Date`, as `JSONEncoder` writes it by default: seconds since
-        /// 2001-01-01 00:00:00 UTC, written as `"format": "reference-date"`.
-        case date = "reference-date"
+        /// 2001-01-01 00:00:00 UTC, written as `"format": "seconds-since-2001"`.
+        case date = "seconds-since-2001"
         /// A `Decimal`, written as `"format": "decimal"`. Its text is exact,
         /// such as `0.1`, where a `Double` would round it.
         case decimal
