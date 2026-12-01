@@ -97,10 +97,16 @@ JSON's shape:
 | `UUID` | `.string(format: .uuid)` | `"format": "uuid"` |
 | `URL` | `.string(format: .uriReference)` | `"format": "uri-reference"` |
 | `Data` | `.string(format: .base64)` | `"contentEncoding": "base64"` |
+| `Date` | `.number(format: .date)` | `"format": "reference-date"` |
+| `Decimal` | `.number(format: .decimal)` | `"format": "decimal"` |
 | `Int8`, `UInt16`, … | `.integer(minimum: -128, maximum: 127)` | `"minimum"`, `"maximum"` |
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
 | `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
+
+`reference-date` and `decimal` are custom formats, which 2020-12 allows. A
+validator that does not know them accepts any number, and a `Date` or
+`Decimal` property decodes any number, so they never change compatibility.
 
 `Int`, `Int64`, `UInt` and `UInt64` have no upper bound, so a schema is the
 same on every platform. Stored schemas are read back with `Codable`, with or

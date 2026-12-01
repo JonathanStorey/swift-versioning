@@ -74,10 +74,10 @@ import Testing
     @Test(arguments: [
         (.object([(key: "a", value: .string()), (key: "b", value: .integer())]),
          .object([(key: "b", value: .integer()), (key: "a", value: .string())])),
-        (.array(.object([(key: "x", value: .boolean), (key: "y", value: .optional(.number))])),
-         .array(.object([(key: "y", value: .optional(.number)), (key: "x", value: .boolean)]))),
-        (.optional(.object([(key: "inner", value: .object([(key: "p", value: .string()), (key: "q", value: .null)])), (key: "n", value: .number)])),
-         .optional(.object([(key: "n", value: .number), (key: "inner", value: .object([(key: "q", value: .null), (key: "p", value: .string())]))]))),
+        (.array(.object([(key: "x", value: .boolean), (key: "y", value: .optional(.number()))])),
+         .array(.object([(key: "y", value: .optional(.number())), (key: "x", value: .boolean)]))),
+        (.optional(.object([(key: "inner", value: .object([(key: "p", value: .string()), (key: "q", value: .null)])), (key: "n", value: .number())])),
+         .optional(.object([(key: "n", value: .number()), (key: "inner", value: .object([(key: "q", value: .null), (key: "p", value: .string())]))]))),
         (.object([]), .object([])),
     ] as [(JSONSchema, JSONSchema)])
     func reorderedPropertiesAreEqualAndHashEqually(_ pair: (JSONSchema, JSONSchema)) {
@@ -91,7 +91,7 @@ import Testing
         (.object([(key: "a", value: .string())]), .object([(key: "a", value: .optional(.string()))])),
         (.object([(key: "a", value: .string())]), .object([(key: "b", value: .string())])),
         (.object([(key: "a", value: .string())]), .object([(key: "a", value: .string()), (key: "b", value: .string())])),
-        (.integer(), .number),
+        (.integer(), .number()),
         (.array(.string()), .array(.optional(.string()))),
         (.optional(.null), .null),
         (.object([]), .array(.null)),
@@ -103,7 +103,7 @@ import Testing
     }
 
     @Test func everyPermutationIsEqualAndHashesEqually() {
-        let properties: JSONSchema.Properties = [(key: "a", value: .string()), (key: "b", value: .optional(.integer())), (key: "c", value: .array(.number)), (key: "d", value: .boolean)]
+        let properties: JSONSchema.Properties = [(key: "a", value: .string()), (key: "b", value: .optional(.integer())), (key: "c", value: .array(.number())), (key: "d", value: .boolean)]
         let schemas = properties.permutations().map { JSONSchema.object($0) }
         #expect(schemas.count == 24)
         #expect(schemas.allSatisfy { $0 == schemas[0] })
@@ -123,7 +123,7 @@ import Testing
         let singleProperty: JSONSchema = .object([(key: "a", value: .optional(.integer()))])
         #expect(nestedProperty == singleProperty)
         #expect(nestedProperty.body == singleProperty.body)
-        #expect(JSONSchema.array(.optional(.optional(.number))) == .array(.optional(.number)))
+        #expect(JSONSchema.array(.optional(.optional(.number()))) == .array(.optional(.number())))
     }
 
     @Test func equalSchemasWriteEqualJSON() {

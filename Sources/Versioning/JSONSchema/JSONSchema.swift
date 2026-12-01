@@ -14,7 +14,9 @@ public indirect enum JSONSchema: Sendable {
     /// the only values permitted, and `nil` permits any integer. `minimum`
     /// and `maximum` are inclusive bounds, such as `0...255` for `UInt8`.
     case integer(cases: Set<Int64>? = nil, minimum: Int64? = nil, maximum: Int64? = nil)
-    case number
+    /// A number. `format` says what the number holds, such as a `Date`, and
+    /// `nil` means a plain `Double` or `Float`.
+    case number(format: Format? = nil)
     /// A string. `cases` lists the raw values of a `String` raw-value enum,
     /// the only values permitted, and `nil` permits any string. `format`
     /// says what the text holds, such as a `UUID`.
@@ -35,8 +37,13 @@ public indirect enum JSONSchema: Sendable {
 }
 
 extension JSONSchema {
-    /// What a string holds, written with the JSON Schema 2020-12 keyword
-    /// for it.
+    /// What a string or number holds, written with the JSON Schema 2020-12
+    /// keyword for it.
+    ///
+    /// `date` and `decimal` describe numbers, and the others describe
+    /// strings. The two number formats are custom names, which 2020-12
+    /// allows: a validator that does not know a format treats it as an
+    /// annotation and accepts every number.
     public enum Format: String, CaseIterable, Hashable, Sendable {
         /// A `UUID`, written as `"format": "uuid"`.
         case uuid
@@ -45,6 +52,17 @@ extension JSONSchema {
         case uriReference = "uri-reference"
         /// `Data`, written as `"contentEncoding": "base64"`.
         case base64
+        /// A `Date`, as `JSONEncoder` writes it by default: seconds since
+        /// 2001-01-01 00:00:00 UTC, written as `"format": "reference-date"`.
+        case date = "reference-date"
+        /// A `Decimal`, written as `"format": "decimal"`. Its text is exact,
+        /// such as `0.1`, where a `Double` would round it.
+        case decimal
+
+        /// Whether the format describes a number rather than a string.
+        var isNumeric: Bool {
+            self == .date || self == .decimal
+        }
     }
 }
 
@@ -65,7 +83,8 @@ extension JSONSchema {
 extension JSONSchema: Hashable {
     public static func == (lhs: JSONSchema, rhs: JSONSchema) -> Bool {
         switch (lhs.flattened, rhs.flattened) {
-        case (.null, .null), (.boolean, .boolean), (.number, .number): true
+        case (.null, .null), (.boolean, .boolean): true
+        case let (.number(l), .number(r)): l == r
         case let (.integer(l, lMin, lMax), .integer(r, rMin, rMax)): (l, lMin, lMax) == (r, rMin, rMax)
         case let (.string(l, lFormat), .string(r, rFormat)): l == r && lFormat == rFormat
         case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.dictionary(l), .dictionary(r)), let (.optional(l), .optional(r)): l == r
@@ -83,7 +102,9 @@ extension JSONSchema: Hashable {
             hasher.combine(cases)
             hasher.combine(minimum)
             hasher.combine(maximum)
-        case .number: hasher.combine(3)
+        case .number(let format):
+            hasher.combine(3)
+            hasher.combine(format)
         case .string(let cases, let format):
             hasher.combine(4)
             hasher.combine(cases)

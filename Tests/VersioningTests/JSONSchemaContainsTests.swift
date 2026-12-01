@@ -55,10 +55,10 @@ private struct Item: Codable {
         #expect(JSONSchema.integer(cases: [100]).contains(.number("1e2")))
         #expect(!integer.contains(.number("1.5")))
         #expect(!integer.contains(.string("1")))
-        #expect(JSONSchema.number.contains(.number("1")))
-        #expect(JSONSchema.number.contains(.number("1.5e3")))
-        #expect(!JSONSchema.number.contains(.number("1e400")))
-        #expect(!JSONSchema.number.contains(.number("01")))
+        #expect(JSONSchema.number().contains(.number("1")))
+        #expect(JSONSchema.number().contains(.number("1.5e3")))
+        #expect(!JSONSchema.number().contains(.number("1e400")))
+        #expect(!JSONSchema.number().contains(.number("01")))
     }
 
     /// `contains` should say yes exactly when decoding succeeds, for values
@@ -121,7 +121,7 @@ private extension JSONSchema {
         case 0: return .null
         case 1: return .boolean
         case 2: return .integer(cases: Bool.random(using: &generator) ? nil : Set([1, 2, 3].filter { _ in Bool.random(using: &generator) } + [1]))
-        case 3: return .number
+        case 3: return .number()
         case 4: return .string(cases: Bool.random(using: &generator) ? nil : Set(["x", "y"].filter { _ in Bool.random(using: &generator) } + ["x"]))
         case 5: return .optional(random(depth: 0, using: &generator))
         case 6: return .array(random(depth: depth - 1, using: &generator))
@@ -136,7 +136,7 @@ private extension JSONSchema {
     /// cases removed, properties dropped and integers widened to numbers.
     func loosened(using generator: inout SeededGenerator) -> JSONSchema {
         switch self {
-        case .integer: Bool.random(using: &generator) ? .number : .integer()
+        case .integer: Bool.random(using: &generator) ? .number() : .integer()
         case .string: .string()
         case .array(let items): .array(items.loosened(using: &generator))
         case .optional(let wrapped): .optional(wrapped.loosened(using: &generator))

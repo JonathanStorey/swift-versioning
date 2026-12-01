@@ -28,7 +28,7 @@ import Testing
             (key: "a", value: .optional(.string(cases: ["y", "x"]))),
         ])
         #expect(object.id.uuidString == "A3308D59-5945-4A5B-8A15-91419D02DDE6")
-        #expect(JSONSchema.array(.optional(.number)).id.uuidString == "2DD93B85-EFC4-06C2-1C01-4001A07C74D3")
+        #expect(JSONSchema.array(.optional(.number())).id.uuidString == "2DD93B85-EFC4-06C2-1C01-4001A07C74D3")
     }
 
     @Test func orderDoesNotChangeTheId() {
@@ -46,7 +46,7 @@ import Testing
 
     @Test func idsMatchEquality() {
         let schemas: [JSONSchema] = [
-            .null, .boolean, .number,
+            .null, .boolean, .number(),
             .integer(), .integer(cases: []), .integer(cases: [1]), .integer(cases: [1, 2]),
             .string(), .string(cases: []), .string(cases: ["a"]), .string(cases: ["a", "b"]),
             .array(.string()), .array(.optional(.string())), .array(.array(.string())),

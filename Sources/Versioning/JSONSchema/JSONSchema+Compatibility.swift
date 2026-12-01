@@ -9,6 +9,8 @@
 ///   reader does not accept an `Int` writer.
 /// - A string `format` must match, because a `UUID` cannot decode any
 ///   string. A plain string reader accepts every format.
+/// - A number `format` never restricts decoding, because `Double`, `Date`
+///   and `Decimal` each decode any number.
 /// - An `array` accepts a `set`, but a `set` does not accept an `array`,
 ///   because `Set` would silently drop repeated elements.
 ///

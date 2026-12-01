@@ -27,6 +27,7 @@ private struct Sample: Codable {
     var ratio: Double
     var isOn: Bool
     var created: Date
+    var price: Decimal
     var shade: Shade
     var rank: Rank?
     var lines: [Line]
@@ -48,6 +49,7 @@ private let sample = Sample(
     ratio: 0.5,
     isOn: true,
     created: Date(timeIntervalSinceReferenceDate: 812_345_678.25),
+    price: Decimal(string: "12.50")!,
     shade: .dark,
     rank: .high,
     lines: [Line(text: "t", count: 2)],
@@ -114,9 +116,9 @@ private func json(_ value: some Encodable) throws -> JSONRepresentation {
 
 /// Schemas that cover every case and keyword.
 private let corpus: [JSONSchema] = [
-    .null, .boolean, .number, .integer(), .integer(cases: [3, 1]), .integer(minimum: 0), .integer(minimum: -128, maximum: 127),
+    .null, .boolean, .number(), .number(format: .date), .number(format: .decimal), .integer(), .integer(cases: [3, 1]), .integer(minimum: 0), .integer(minimum: -128, maximum: 127),
     .string(), .string(cases: ["b", "a"]), .string(format: .uuid), .string(format: .uriReference), .string(format: .base64),
-    .array(.string()), .set(.integer()), .dictionary(.optional(.number)), .optional(.set(.string(format: .uuid))),
+    .array(.string()), .set(.integer()), .dictionary(.optional(.number())), .optional(.set(.string(format: .uuid))),
     .object([(key: "a", value: .string()), (key: "b", value: .optional(.dictionary(.array(.boolean))))]),
 ]
 
@@ -167,6 +169,10 @@ private let corpus: [JSONSchema] = [
             #"{"type":"string","format":"base64"}"#,
             #"{"type":"string","contentEncoding":"base32"}"#,
             #"{"type":"string","format":"uuid","contentEncoding":"base64"}"#,
+            #"{"type":"string","format":"reference-date"}"#,
+            #"{"type":"number","format":"uuid"}"#,
+            #"{"type":"number","format":"date-time"}"#,
+            #"{"type":"number","contentEncoding":"base64"}"#,
             #"{"type":"integer","minimum":1.5}"#,
             #"{"type":"array","items":{"type":"string"},"uniqueItems":"yes"}"#,
             #"{"type":"object","additionalProperties":{"type":"string"},"properties":{}}"#,
@@ -185,6 +191,9 @@ private let corpus: [JSONSchema] = [
         #expect(JSONSchema.string(format: .uuid).description == #"{"type":"string","format":"uuid"}"#)
         #expect(JSONSchema.string(format: .uriReference).description == #"{"type":"string","format":"uri-reference"}"#)
         #expect(JSONSchema.string(format: .base64).description == #"{"type":"string","contentEncoding":"base64"}"#)
+        #expect(JSONSchema.number().description == #"{"type":"number"}"#)
+        #expect(JSONSchema.number(format: .date).description == #"{"type":"number","format":"reference-date"}"#)
+        #expect(JSONSchema.number(format: .decimal).description == #"{"type":"number","format":"decimal"}"#)
         #expect(JSONSchema.set(.string()).description == #"{"type":"array","items":{"type":"string"},"uniqueItems":true}"#)
         #expect(JSONSchema.dictionary(.integer()).description == #"{"type":"object","additionalProperties":{"type":"integer"}}"#)
     }
@@ -198,6 +207,9 @@ private let corpus: [JSONSchema] = [
         #expect(fields["id"] == .string(format: .uuid))
         #expect(fields["link"] == .string(format: .uriReference))
         #expect(fields["photo"] == .string(format: .base64))
+        #expect(fields["created"] == .number(format: .date))
+        #expect(fields["price"] == .number(format: .decimal))
+        #expect(fields["ratio"] == .number())
         #expect(fields["tags"] == .set(.string()))
         #expect(fields["counts"] == .dictionary(.integer()))
         #expect(fields["small"] == .integer(minimum: -128, maximum: 127))
@@ -225,9 +237,15 @@ private let corpus: [JSONSchema] = [
         #expect(!JSONSchema.string(format: .uuid).isSuperset(of: .string()))
         #expect(!JSONSchema.string(format: .uuid).isSuperset(of: .string(format: .base64)))
 
+        // `Double`, `Date` and `Decimal` each decode any number.
+        let date = JSONSchema.number(format: .date), decimal = JSONSchema.number(format: .decimal)
+        #expect(date != .number() && date != decimal, "A number format is part of a schema's identity.")
+        #expect(date.isCompatible(with: .number()) && date.isCompatible(with: decimal))
+        #expect(date.isSuperset(of: .integer()))
+
         #expect(JSONSchema.array(.string()).isSuperset(of: .set(.string())))
         #expect(!JSONSchema.set(.string()).isSuperset(of: .array(.string())), "A Set would drop repeated elements.")
-        #expect(JSONSchema.dictionary(.number).isSuperset(of: .dictionary(.integer())))
+        #expect(JSONSchema.dictionary(.number()).isSuperset(of: .dictionary(.integer())))
         #expect(!JSONSchema.dictionary(.integer()).isSuperset(of: .object([(key: "a", value: .integer())])))
     }
 
@@ -242,6 +260,9 @@ private let corpus: [JSONSchema] = [
         #expect(!JSONSchema.string(format: .uuid).contains("E621E1F8"))
         #expect(JSONSchema.string(format: .base64).contains("AAH+/w=="))
         #expect(!JSONSchema.string(format: .base64).contains("not base64!"))
+        #expect(JSONSchema.number(format: .date).contains(.number("812345678.25")))
+        #expect(!JSONSchema.number(format: .date).contains("2026-12-01T00:00:00Z"), "A default JSONEncoder writes a Date as a number.")
+        #expect(JSONSchema.number(format: .decimal).contains(.number("3.1415926535897932384626433832795028841")))
         #expect(JSONSchema.set(.integer()).contains([1, 2]))
         #expect(!JSONSchema.set(.integer()).contains([1, .number("1.0")]), "1 and 1.0 are the same JSON value.")
         #expect(!JSONSchema.set(.object([(key: "a", value: .integer())])).contains([["a": 1, "b": 2], ["b": 2, "a": 1]]))
@@ -283,9 +304,11 @@ private let corpus: [JSONSchema] = [
                 changing("shade", to: "dim"),
                 changing("rank", to: 2),
                 changing("whole", to: 1.5),
+                changing("created", to: "2026-12-01T00:00:00Z"),
+                changing("price", to: "12.50"),
                 changing("id", to: nil),
             ]),
-            ("set", .set(.optional(.number)), [[1, 2.5, .null], []], [[1, 1], [.null, .null], ["1"]]),
+            ("set", .set(.optional(.number())), [[1, 2.5, .null], []], [[1, 1], [.null, .null], ["1"]]),
             ("dictionary", .dictionary(.set(.string())), [["a": ["x"], "b": []]], [["a": ["x", "x"]], ["a": "x"]]),
             ("bounds", .integer(minimum: -1, maximum: 1), [-1, 0, 1, .number("1e0")], [-2, 2, 0.5]),
         ]
