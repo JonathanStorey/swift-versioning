@@ -53,6 +53,8 @@ private extension JSONSchema {
     /// of references met again is assumed to hold, since any difference
     /// shows up on the way around the cycle.
     func isSuperset(of other: JSONSchema, in references: inout References) -> Bool {
+        if case .annotated(let schema, _) = self { return schema.isSuperset(of: other, in: &references) }
+        if case .annotated(let schema, _) = other { return isSuperset(of: schema, in: &references) }
         references.readers = scope(references.readers)
         references.writers = other.scope(references.writers)
         let saved = references

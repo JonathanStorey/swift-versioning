@@ -110,6 +110,28 @@ such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
 the schema without changing what it accepts. Equality, compatibility and `id`
 ignore it, so renaming a type keeps its schema the same.
 
+A type that conforms to `JSONAnnotatable`, usually a property wrapper, adds
+its `JSONAnnotation` to the schema of every value it wraps:
+
+```swift
+@propertyWrapper
+struct Deprecated<Value: Codable>: Codable, JSONAnnotatable {
+    static var annotation: JSONAnnotation { [.deprecated, .description("Use title instead.")] }
+    var wrappedValue: Value
+    // init(from:) and encode(to:) use a single-value container, so the JSON is unchanged.
+}
+
+struct Note: Codable {
+    @Deprecated var name: String   // "name": {"type": "string", "deprecated": true, "description": "Use title instead."}
+}
+```
+
+The annotations are the 2020-12 keywords `description`, `$comment`,
+`deprecated`, `readOnly` and `writeOnly`, plus custom keywords written with
+an `x-` prefix, such as `.keyword("indexed")` for `"x-indexed": true`.
+Wrappers stack, and two different values for one keyword throw. Like
+`title`, annotations never change equality, compatibility, merging or `id`.
+
 A type that holds itself through an `Optional`, `Array`, `Set` or
 `Dictionary`, such as a tree node's children, records a reference to itself
 there. The enclosing object declares `"$anchor": "Node"` and the recursive

@@ -43,7 +43,7 @@ private struct DifferenceRecorder {
     /// everything. A schema that does not fit the values is ignored.
     mutating func compare(_ old: JSONRepresentation, _ new: JSONRepresentation, oldPath: Path, newPath: Path, schema: JSONSchema? = nil) {
         var schema = schema?.flattened
-        if case .optional(let wrapped)? = schema, old != .null, new != .null { schema = wrapped }
+        if case .optional(let wrapped)? = schema, old != .null, new != .null { schema = wrapped.flattened }
         switch (old, new, schema) {
         case let (.object(old), .object(new), .object(properties, _)?):
             compareDeclared(old, new, properties, oldPath: oldPath, newPath: newPath)

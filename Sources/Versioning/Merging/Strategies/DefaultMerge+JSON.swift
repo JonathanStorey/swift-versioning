@@ -329,8 +329,11 @@ private extension JSONSchema {
 }
 
 extension JSONSchema {
-    /// This schema without any `.optional` around it.
+    /// This schema without any `.optional` or annotations around it.
     var unwrapped: JSONSchema {
-        if case .optional(let wrapped) = self { wrapped.unwrapped } else { self }
+        switch self {
+        case .optional(let wrapped), .annotated(let wrapped, _): wrapped.unwrapped
+        default: self
+        }
     }
 }

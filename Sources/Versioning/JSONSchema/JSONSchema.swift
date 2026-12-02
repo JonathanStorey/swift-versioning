@@ -9,7 +9,8 @@
 /// `title` names the Swift type a schema was recorded from, such as `Note`
 /// for a struct or `Priority` for a raw-value enum. It is an annotation
 /// only: it never changes equality, hashing, compatibility or `id`, so
-/// renaming a type keeps its schema the same.
+/// renaming a type keeps its schema the same. ``annotated(_:_:)`` works the
+/// same way for annotations.
 public indirect enum JSONSchema: Sendable {
     public typealias Properties = [(key: String, value: JSONSchema)]
 
@@ -43,6 +44,11 @@ public indirect enum JSONSchema: Sendable {
     /// `"$ref": "#<anchor>"`, so a recursive type, such as a tree node that
     /// holds its children, has a finite schema.
     case reference(String)
+    /// `schema` with `annotations`, such as a description or `deprecated`,
+    /// written as keywords beside the schema's own. Annotations never change
+    /// equality, hashing, compatibility, merging or `id`. `JSONSchema(for:)`
+    /// records them from ``JSONAnnotatable`` types, outside any `optional`.
+    case annotated(JSONSchema, Set<JSONAnnotation>)
 }
 
 extension JSONSchema {
@@ -80,18 +86,43 @@ extension JSONSchema {
 
 extension JSONSchema {
     var isOptional: Bool {
-        if case .optional = self { true } else { false }
+        if case .optional = flattened { true } else { false }
     }
 
-    /// The schema with nested optionals collapsed to one.
+    /// The schema without annotations around it, and with nested optionals
+    /// collapsed to one.
     var flattened: JSONSchema {
-        if case .optional(.optional(let inner)) = self { JSONSchema.optional(inner).flattened } else { self }
+        switch self {
+        case .annotated(let schema, _): schema.flattened
+        case .optional(.optional(let inner)): JSONSchema.optional(inner).flattened
+        default: self
+        }
+    }
+
+    /// The schema made optional, inside any annotations, where
+    /// `JSONSchema(for:)` places them.
+    var optionalized: JSONSchema {
+        switch self {
+        case .annotated(let schema, let annotations): .annotated(schema.optionalized, annotations)
+        case .optional: self
+        default: .optional(self)
+        }
+    }
+
+    /// The annotations on this schema, or none.
+    public var annotations: Set<JSONAnnotation> {
+        switch self {
+        case .annotated(let schema, let annotations): annotations.union(schema.annotations)
+        case .optional(let wrapped): wrapped.annotations
+        default: []
+        }
     }
 
     /// The name of the Swift type this schema was recorded from, or `nil`.
     public var title: String? {
         switch self {
         case .integer(_, _, _, let title), .string(_, _, let title), .object(_, let title): title
+        case .annotated(let schema, _): schema.title
         default: nil
         }
     }
@@ -106,7 +137,21 @@ extension JSONSchema {
         case .set(let items): .set(items.untitled)
         case .dictionary(let values): .dictionary(values.untitled)
         case .optional(let wrapped): .optional(wrapped.untitled)
+        case .annotated(let schema, let annotations): .annotated(schema.untitled, annotations)
         case .null, .boolean, .number, .reference: self
+        }
+    }
+
+    /// The schema without any annotations, at every depth.
+    var unannotated: JSONSchema {
+        switch self {
+        case .annotated(let schema, _): schema.unannotated
+        case let .object(properties, title): .object(properties.map { (key: $0.key, value: $0.value.unannotated) }, title: title)
+        case .array(let items): .array(items.unannotated)
+        case .set(let items): .set(items.unannotated)
+        case .dictionary(let values): .dictionary(values.unannotated)
+        case .optional(let wrapped): .optional(wrapped.unannotated)
+        case .null, .boolean, .integer, .number, .string, .reference: self
         }
     }
 
@@ -124,9 +169,9 @@ extension JSONSchema {
     /// `scope` with this schema added under its anchor, when it is a titled
     /// object that references may point to.
     func scope(_ scope: [String: JSONSchema]) -> [String: JSONSchema] {
-        guard case .object(_, let title?) = self else { return scope }
+        guard case .object(_, let title?) = flattened else { return scope }
         var scope = scope
-        scope[Self.anchor(title)] = self
+        scope[Self.anchor(title)] = flattened
         return scope
     }
 
@@ -135,7 +180,7 @@ extension JSONSchema {
         switch self {
         case .reference(let name): name == anchor
         case .object(let properties, _): properties.contains { $0.value.references(anchor) }
-        case .array(let items), .set(let items), .dictionary(let items), .optional(let items): items.references(anchor)
+        case .array(let items), .set(let items), .dictionary(let items), .optional(let items), .annotated(let items, _): items.references(anchor)
         default: false
         }
     }
@@ -192,6 +237,9 @@ extension JSONSchema: Hashable {
         case .reference(let anchor):
             hasher.combine(10)
             hasher.combine(anchor)
+        case .annotated(let schema, _):
+            // `flattened` removes annotations, so this is never reached.
+            hasher.combine(schema)
         }
     }
 }

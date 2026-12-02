@@ -79,6 +79,11 @@ private let keywords: [String: @Sendable (JSONRepresentation) -> Bool] = [
         return Set(names).count == names.count
     },
     "additionalProperties": { if case .bool = $0 { true } else { $0.isSchema } },
+    "description": { $0.stringValue != nil },
+    "$comment": { $0.stringValue != nil },
+    "deprecated": { if case .bool = $0 { true } else { false } },
+    "readOnly": { if case .bool = $0 { true } else { false } },
+    "writeOnly": { if case .bool = $0 { true } else { false } },
     "anyOf": { value in
         guard let options = value.arrayValue, !options.isEmpty else { return false }
         return options.allSatisfy(\.isSchema)
@@ -96,7 +101,8 @@ private extension JSONRepresentation {
     func unknownKeywords(isRoot: Bool = true) -> [String] {
         guard case .object(let pairs) = self else { return ["<not an object>"] }
         return pairs.flatMap { key, value -> [String] in
-            guard let check = keywords[key], key != "$schema" || isRoot else { return [key] }
+            // An `x-` keyword is a custom annotation, which 2020-12 allows.
+            guard let check = keywords[key] ?? (key.hasPrefix("x-") ? { _ in true } : nil), key != "$schema" || isRoot else { return [key] }
             guard check(value) else { return ["\(key) (malformed)"] }
             switch key {
             case "items", "additionalProperties" where value.isSchema:
@@ -123,6 +129,9 @@ private let corpus: [JSONSchema] = [
     .string(), .string(cases: ["b", "a"]), .string(format: .uuid), .string(format: .uriReference), .string(format: .base64),
     .array(.string()), .set(.integer()), .dictionary(.optional(.number())), .optional(.set(.string(format: .uuid))),
     .object([(key: "a", value: .string()), (key: "b", value: .optional(.dictionary(.array(.boolean))))]),
+    .annotated(.string(), [.deprecated, .description("d"), .keyword("flag")]),
+    .annotated(.optional(.integer()), [.comment("c"), .readOnly, .keyword("k", value: "v")]),
+    .object([(key: "a", value: .annotated(.optional(.string()), [.writeOnly]))]),
 ]
 
 @Suite struct JSONSchemaStandardTests {
@@ -182,6 +191,10 @@ private let corpus: [JSONSchema] = [
             #"{"type":"object","additionalProperties":true}"#,
             #"{"type":"object","properties":{},"additionalProperties":false}"#,
             #"{"type":"string","additionalProperties":false}"#,
+            #"{"type":"string","deprecated":false}"#,
+            #"{"type":"string","description":1}"#,
+            #"{"type":"string","x-":true}"#,
+            #"{"type":"string","x-count":1}"#,
         ] {
             #expect(throws: DecodingError.self, "\(text)") { try JSONDecoder().decode(JSONSchema.self, from: Data(text.utf8)) }
         }

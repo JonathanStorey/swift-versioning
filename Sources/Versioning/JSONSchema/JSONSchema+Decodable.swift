@@ -24,6 +24,9 @@ extension JSONSchema {
     /// - A type that holds itself through an `Optional`, `Array`, `Set` or
     ///   `Dictionary`, such as a tree node's children, records a
     ///   ``reference(_:)`` to itself there.
+    /// - A ``JSONAnnotatable`` type, such as a property wrapper, records its
+    ///   annotations with ``annotated(_:_:)``. Stacked wrappers record all of
+    ///   theirs, and two different values for one keyword throw.
     /// - A `CaseIterable` raw-value enum records its raw values as the only
     ///   allowed values, for example `.string(cases: ["red", "green"])`.
     ///   A raw-value enum whose placeholder (`""` or `0`) is not a case must
@@ -167,6 +170,8 @@ private final class SchemaRecorder: Decoder {
     var checkedKeys: Set<String> = []
     /// The name of the type recorded as an object here.
     var title: String?
+    /// The annotations of the ``JSONAnnotatable`` types recorded here.
+    var annotations: Set<JSONAnnotation> = []
 
     init(codingPath: [any CodingKey], context: Context) {
         self.codingPath = codingPath
@@ -219,6 +224,9 @@ extension SchemaRecorder {
         if case .object = kind, title == nil { title = String(describing: type) }
         if let mergeable = type as? any (Mergeable & Codable).Type {
             context.mergeables[self.path] = mergeable
+        }
+        if let annotatable = type as? any JSONAnnotatable.Type, let keyword = annotations.insert(checking: annotatable.annotation) {
+            throw unsupported("\(T.self) gives \(keyword) a different value than another annotation here.")
         }
         if context.recordsIdentifiers, let identifiable = type as? any (Identifiable & Decodable).Type,
            let idPath = identifiable.idPath() {
@@ -376,7 +384,7 @@ extension SchemaRecorder {
             base = .object(try properties.map { property in
                 let schema = try property.recorder.schema()
                 let isChecked = checkedKeys.contains(property.key) && !schema.isOptional
-                return (key: property.key, value: isChecked ? .optional(schema) : schema)
+                return (key: property.key, value: isChecked ? schema.optionalized : schema)
             }, title: title)
         case .array(let element):
             guard let element else { throw unsupported("No array element was decoded.") }
@@ -386,7 +394,8 @@ extension SchemaRecorder {
         case .reference(let anchor):
             base = .reference(anchor)
         }
-        return isOptional ? .optional(base) : base
+        let schema = isOptional ? JSONSchema.optional(base) : base
+        return annotations.isEmpty ? schema : .annotated(schema, annotations)
     }
 
     func unsupported(_ message: String) -> DecodingError {
