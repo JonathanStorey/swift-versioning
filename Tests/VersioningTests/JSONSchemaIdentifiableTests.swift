@@ -3,32 +3,22 @@ import Testing
 @testable import Versioning
 
 @Suite struct JSONSchemaIdentifiableTests {
-    // Reference values from the `mmh3` Python package (`mmh3.hash_bytes`,
-    // seed 0, x64), cross-checked against an independent implementation.
-    // The lengths cover an empty input, a tail on each side of 8 bytes,
-    // exactly one block, and a block plus a tail.
-    @Test(arguments: [
-        ("", "00000000-0000-0000-0000-000000000000"),
-        ("aaaaaaaa", "393471F3-DA18-7A02-F20F-ECCF379E9BC7"),
-        ("aaaaaaaaa", "647F6878-78E1-BAF7-9FD0-8A9F9F25ED3B"),
-        ("aaaaaaaaaaaaaaa", "BC7F2EFD-DBA8-077D-59F9-5FA84A04A88F"),
-        ("aaaaaaaaaaaaaaaa", "CEA6AA62-0D18-C1F2-4239-B22B03F3F66A"),
-        ("aaaaaaaaaaaaaaaaa", "98D6F2CE-C714-726F-BBA5-DE4E53BCFDA4"),
-    ])
-    func hashMatchesMurmurHash3(_ text: String, _ expected: String) {
-        #expect(UUID(stableHashOf: text).uuidString == expected)
+    // Reference values from Python: `uuid.UUID(bytes=hashlib.sha256(text.encode()).digest()[:16])`.
+    @Test func idIsTheChecksumOfTheCanonicalText() {
+        #expect(JSONSchema.string().id.uuidString == "00404E68-6415-370F-1711-C4D7ACFA2905")
+        #expect(#"{"type":"string"}"#.checksum(using: Digester(encoding: .bytes)).uuid == JSONSchema.string().id)
     }
 
     // These values must never change. A failure here means every stored id
     // changed with it.
     @Test func idsAreStableAcrossReleases() {
-        #expect(JSONSchema.string().id.uuidString == "AB2A80C4-451A-F34D-D30D-7ADE06021EB0")
+        #expect(JSONSchema.string().id.uuidString == "00404E68-6415-370F-1711-C4D7ACFA2905")
         let object: JSONSchema = .object([
             (key: "b", value: .integer()),
             (key: "a", value: .optional(.string(cases: ["y", "x"]))),
         ])
-        #expect(object.id.uuidString == "A3308D59-5945-4A5B-8A15-91419D02DDE6")
-        #expect(JSONSchema.array(.optional(.number())).id.uuidString == "2DD93B85-EFC4-06C2-1C01-4001A07C74D3")
+        #expect(object.id.uuidString == "A4EC6FA7-8DC5-BDAE-D4B8-37B214B8F50F")
+        #expect(JSONSchema.array(.optional(.number())).id.uuidString == "ABDEDBAC-6141-FBFF-A394-31F41115F6AC")
     }
 
     @Test func orderDoesNotChangeTheId() {
