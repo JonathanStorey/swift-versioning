@@ -131,7 +131,7 @@ private struct Outer: Decodable {
 }
 
 private final class Inner: Decodable {
-    var outer: Outer?
+    var outer: Outer
 }
 
 private struct CustomFailure: Error {}
