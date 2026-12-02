@@ -452,7 +452,7 @@ extension SchemaRecorder {
 /// can hold itself through it.
 private protocol Holder {
     static var heldType: Any.Type { get }
-    static var shape: HolderShape { get }
+    fileprivate static var shape: HolderShape { get }
     static var empty: Self { get }
 }
 
@@ -460,25 +460,25 @@ private enum HolderShape { case optional, array, set, dictionary }
 
 extension Optional: Holder {
     static var heldType: Any.Type { Wrapped.self }
-    static var shape: HolderShape { .optional }
+    fileprivate static var shape: HolderShape { .optional }
     static var empty: Self { nil }
 }
 
 extension Array: Holder {
     static var heldType: Any.Type { Element.self }
-    static var shape: HolderShape { .array }
+    fileprivate static var shape: HolderShape { .array }
     static var empty: Self { [] }
 }
 
 extension Set: Holder {
     static var heldType: Any.Type { Element.self }
-    static var shape: HolderShape { .set }
+    fileprivate static var shape: HolderShape { .set }
     static var empty: Self { [] }
 }
 
 extension Dictionary: Holder where Key == String {
     static var heldType: Any.Type { Value.self }
-    static var shape: HolderShape { .dictionary }
+    fileprivate static var shape: HolderShape { .dictionary }
     static var empty: Self { [:] }
 }
 
