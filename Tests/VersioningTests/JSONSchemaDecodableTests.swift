@@ -293,7 +293,7 @@ private struct Pair: Decodable {
         let schema = try JSONSchema(for: Node.self)
         let text = schema.description
         #expect(text.contains(#""$anchor":"Node""#))
-        #expect(text.contains(#""$ref":"#Node""#))
+        #expect(text.contains(##""$ref":"#Node""##))
         let read = try #require(JSONSchema(document: schema.json))
         #expect(read == schema)
         #expect(read.description == text)
