@@ -31,6 +31,7 @@ private extension JSONSchema {
     /// Whether this schema contains `value`, where `scope` holds each
     /// enclosing titled object by its anchor, for references to find.
     func contains(_ value: JSONRepresentation, in scope: [String: JSONSchema]) -> Bool {
+        if case .annotated(let schema, _) = self { return schema.contains(value, in: scope) }
         let scope = self.scope(scope)
         switch (self, value) {
         case (.reference(let anchor), _):

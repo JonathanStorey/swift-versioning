@@ -110,6 +110,34 @@ such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
 the schema without changing what it accepts. Equality, compatibility and `id`
 ignore it, so renaming a type keeps its schema the same.
 
+A type that conforms to `JSONAnnotatable` adds its `JSONAnnotation`s to the
+schema of every value it wraps. A property wrapper conforms through
+`JSONAnnotatedWrapper`, which supplies its `Codable` conformance so the JSON
+is unchanged, and keeps a wrapped optional optional: missing decodes as `nil`,
+and `nil` is left out.
+
+```swift
+@propertyWrapper
+struct Deprecated<Value: Codable>: JSONAnnotatedWrapper {
+    var wrappedValue: Value
+    init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+    static var annotations: Set<JSONAnnotation> { [.deprecated, .description("Use title instead.")] }
+}
+
+struct Note: Codable {
+    @Deprecated var name: String   // "name": {"type": "string", "deprecated": true, "description": "Use title instead."}
+}
+```
+
+The annotations are the 2020-12 keywords `description`, `$comment`,
+`deprecated`, `readOnly` and `writeOnly`, plus custom keywords written with
+an `x-` prefix, such as `.keyword("indexed")` for `"x-indexed": true`.
+Wrappers stack. A keyword's values merge, so `@Queryable @Sortable` can
+write `"x-cloudkit": ["queryable", "sortable"]`, and a repeated flag or text
+is kept once. Two different texts for `description` or `$comment`, or
+`readOnly` with `writeOnly`, throw. Like
+`title`, annotations never change equality, compatibility, merging or `id`.
+
 A type that holds itself through an `Optional`, `Array`, `Set` or
 `Dictionary`, such as a tree node's children, records a reference to itself
 there. The enclosing object declares `"$anchor": "Node"` and the recursive

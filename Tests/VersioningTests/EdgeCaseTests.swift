@@ -192,7 +192,7 @@ private func json(_ value: some Encodable) -> JSONRepresentation {
         ["type": "string", "minLength": 1],
         ["type": "array", "items": ["type": "string"], "maxItems": 3],
         ["type": "object", "properties": [:], "additionalProperties": true],
-        ["anyOf": [["type": "string"], ["type": "null"]], "description": "x"],
+        ["anyOf": [["type": "string"], ["type": "null"]], "examples": ["x"]],
     ] as [JSONRepresentation])
     func rejectsUnknownKeywords(_ json: JSONRepresentation) {
         #expect(JSONSchema(json: json) == nil)

@@ -18,6 +18,11 @@
 /// rather than importing arbitrary ones. Anything it cannot represent fails
 /// instead of being dropped: an unknown keyword, a duplicate key, or a
 /// `required` name with no matching property.
+///
+/// Annotations are written as the 2020-12 keywords `description`,
+/// `$comment`, `deprecated`, `readOnly` and `writeOnly`, and custom ones with
+/// an `x-` prefix, beside the schema's own keywords. Any schema may carry
+/// them, and they read back as ``annotated(_:_:)``.
 extension JSONSchema {
     /// The URI that declares the JSON Schema 2020-12 dialect.
     static let dialect: JSONRepresentation = "https://json-schema.org/draft/2020-12/schema"
@@ -37,6 +42,23 @@ extension JSONSchema {
         guard case .object(let object) = json else { return nil }
         let keys = object.map(\.key)
         guard Set(keys).count == keys.count else { return nil }
+        let annotations = object.compactMap { JSONAnnotation(keyword: $0.key, value: $0.value) }
+        guard !annotations.isEmpty else {
+            guard let schema = JSONSchema(unannotated: json) else { return nil }
+            self = schema
+            return
+        }
+        guard let schema = JSONSchema(unannotated: .object(object.filter { JSONAnnotation(keyword: $0.key, value: $0.value) == nil })) else {
+            return nil
+        }
+        guard let combined = try? Set(combining: annotations) else { return nil }
+        self = .annotated(schema, combined)
+    }
+
+    /// Reads a schema whose annotation keywords are already taken out.
+    private init?(unannotated json: JSONRepresentation) {
+        guard case .object(let object) = json else { return nil }
+        let keys = object.map(\.key)
 
         let schema: JSONSchema
         let allowedKeys: Set<String>
@@ -120,6 +142,12 @@ extension JSONSchema {
 
     /// The schema without `"$schema"`, as it is written inside another.
     var body: JSONRepresentation {
+        // Annotations are keywords beside the schema's own, sorted so equal
+        // schemas write equal JSON.
+        if case .annotated(let schema, let annotations) = self {
+            guard case .object(let object) = schema.body else { return schema.body }
+            return .object(object + annotations.map(\.pair).sorted { $0.key < $1.key })
+        }
         switch flattened {
         case .null: return ["type": "null"]
         case .boolean: return ["type": "boolean"]
@@ -145,6 +173,7 @@ extension JSONSchema {
         case .dictionary(let values): return ["type": "object", "additionalProperties": values.body]
         case .optional(let wrapped): return ["anyOf": [wrapped.body, Self.null.body]]
         case .reference(let anchor): return ["$ref": .string("#" + anchor)]
+        case .annotated(let schema, _): return schema.body
         case .object(let properties, let title):
             assert(Set(properties.map(\.key)).count == properties.count, "JSONSchema.object has duplicate property names")
             // `required` is a set in JSON Schema. Sorting it means equal
@@ -242,7 +271,7 @@ private extension JSONSchema {
         var properties: Properties = []
         for (name, value) in object {
             guard let schema = JSONSchema(json: value) else { return nil }
-            properties.append((key: name, value: required.contains(name) ? schema : .optional(schema)))
+            properties.append((key: name, value: required.contains(name) ? schema : schema.optionalized))
         }
         return properties
     }
@@ -250,6 +279,9 @@ private extension JSONSchema {
     /// The schema written under `properties`. Optionality is carried by the
     /// `required` list instead.
     var propertySchema: JSONSchema {
-        if case .optional(let wrapped) = flattened { wrapped } else { self }
+        switch self {
+        case .annotated(let schema, let annotations): .annotated(schema.propertySchema, annotations)
+        default: if case .optional(let wrapped) = flattened { wrapped } else { self }
+        }
     }
 }

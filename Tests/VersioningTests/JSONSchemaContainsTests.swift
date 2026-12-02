@@ -160,6 +160,7 @@ private extension JSONSchema {
         case .dictionary(let values): return .object((0..<Int.random(in: 0...2, using: &generator)).map { (key: "k\($0)", value: values.sample(using: &generator)) })
         case .optional(let wrapped): return Bool.random(using: &generator) ? .null : wrapped.sample(using: &generator)
         case .reference: return .null
+        case .annotated(let schema, _): return schema.sample(using: &generator)
         case .object(let properties, _):
             var pairs: JSONRepresentation.Object = []
             for (key, value) in properties where !(value.isOptional && Bool.random(using: &generator)) {
