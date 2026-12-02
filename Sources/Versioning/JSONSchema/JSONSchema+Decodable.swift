@@ -452,7 +452,7 @@ extension SchemaRecorder {
 /// can hold itself through it.
 private protocol Holder {
     static var heldType: Any.Type { get }
-    fileprivate static var shape: HolderShape { get }
+    static var shape: HolderShape { get }
     static var empty: Self { get }
 }
 
