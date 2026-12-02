@@ -129,7 +129,10 @@ struct Note: Codable {
 The annotations are the 2020-12 keywords `description`, `$comment`,
 `deprecated`, `readOnly` and `writeOnly`, plus custom keywords written with
 an `x-` prefix, such as `.keyword("indexed")` for `"x-indexed": true`.
-Wrappers stack, and two different values for one keyword throw. Like
+Wrappers stack. A keyword's values merge, so `@Queryable @Sortable` can
+write `"x-cloudkit": ["queryable", "sortable"]`, and a repeated flag or text
+is kept once. Two different texts for `description` or `$comment`, or
+`readOnly` with `writeOnly`, throw. Like
 `title`, annotations never change equality, compatibility, merging or `id`.
 
 A type that holds itself through an `Optional`, `Array`, `Set` or

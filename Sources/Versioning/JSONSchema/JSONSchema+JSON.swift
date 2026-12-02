@@ -51,7 +51,8 @@ extension JSONSchema {
         guard let schema = JSONSchema(unannotated: .object(object.filter { JSONAnnotation(keyword: $0.key, value: $0.value) == nil })) else {
             return nil
         }
-        self = .annotated(schema, Set(annotations))
+        guard let combined = try? Set(combining: annotations) else { return nil }
+        self = .annotated(schema, combined)
     }
 
     /// Reads a schema whose annotation keywords are already taken out.
@@ -145,9 +146,7 @@ extension JSONSchema {
         // schemas write equal JSON.
         if case .annotated(let schema, let annotations) = self {
             guard case .object(let object) = schema.body else { return schema.body }
-            let keywords = annotations.map(\.pair).sorted { $0.key < $1.key }
-            assert(Set(keywords.map(\.key)).count == keywords.count, "JSONSchema.annotated has two values for one keyword")
-            return .object(object + keywords)
+            return .object(object + annotations.map(\.pair).sorted { $0.key < $1.key })
         }
         switch flattened {
         case .null: return ["type": "null"]

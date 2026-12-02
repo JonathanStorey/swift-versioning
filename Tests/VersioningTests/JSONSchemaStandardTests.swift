@@ -130,7 +130,8 @@ private let corpus: [JSONSchema] = [
     .array(.string()), .set(.integer()), .dictionary(.optional(.number())), .optional(.set(.string(format: .uuid))),
     .object([(key: "a", value: .string()), (key: "b", value: .optional(.dictionary(.array(.boolean))))]),
     .annotated(.string(), [.deprecated, .description("d"), .keyword("flag")]),
-    .annotated(.optional(.integer()), [.comment("c"), .readOnly, .keyword("k", value: "v")]),
+    .annotated(.optional(.integer()), [.comment("c"), .readOnly, .keyword("k", values: ["v"])]),
+    .annotated(.array(.string()), [.keyword("list", values: ["a", "b"]), .description("d")]),
     .object([(key: "a", value: .annotated(.optional(.string()), [.writeOnly]))]),
 ]
 
@@ -195,6 +196,11 @@ private let corpus: [JSONSchema] = [
             #"{"type":"string","description":1}"#,
             #"{"type":"string","x-":true}"#,
             #"{"type":"string","x-count":1}"#,
+            #"{"type":"string","x-a":""}"#,
+            #"{"type":"string","x-a":[]}"#,
+            #"{"type":"string","x-a":["b","b"]}"#,
+            #"{"type":"string","x-a":["b",1]}"#,
+            #"{"type":"string","readOnly":true,"writeOnly":true}"#,
         ] {
             #expect(throws: DecodingError.self, "\(text)") { try JSONDecoder().decode(JSONSchema.self, from: Data(text.utf8)) }
         }
