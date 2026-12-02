@@ -20,40 +20,8 @@ extension JSONSchema {
     /// Whether a type with this schema can decode every value written under
     /// `other`, as in `reader.isSuperset(of: writer)`.
     public func isSuperset(of other: JSONSchema) -> Bool {
-        switch (self, other) {
-        case (_, .optional(let wrapped)):
-            isSuperset(of: .null) && isSuperset(of: wrapped)
-        case (.optional, .null):
-            true
-        case (.optional(let wrapped), _):
-            wrapped.isSuperset(of: other)
-        case (.null, .null), (.boolean, .boolean), (.number, .number), (.number, .integer):
-            true
-        case let (.integer(cases, minimum, maximum, _), .integer(otherCases, otherMinimum, otherMaximum, _)):
-            if let otherCases {
-                otherCases
-                    .filter { Self.integer($0, isAtLeast: otherMinimum, atMost: otherMaximum) }
-                    .allSatisfy { (cases?.contains($0) ?? true) && Self.integer($0, isAtLeast: minimum, atMost: maximum) }
-            } else {
-                cases == nil
-                    && (otherMinimum ?? .min) >= (minimum ?? .min)
-                    && (otherMaximum ?? .max) <= (maximum ?? .max)
-            }
-        case let (.string(cases, format, _), .string(otherCases, otherFormat, _)):
-            (format == nil || format == otherFormat) && Self.cases(cases, include: otherCases)
-        case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)),
-             let (.set(items), .set(otherItems)), let (.dictionary(items), .dictionary(otherItems)):
-            items.isSuperset(of: otherItems)
-        case let (.object(properties), .object(otherProperties)):
-            properties.allSatisfy { property in
-                guard let written = otherProperties.first(where: { $0.key == property.key }) else {
-                    return property.value.isOptional
-                }
-                return property.value.isSuperset(of: written.value)
-            }
-        default:
-            false
-        }
+        var context = References()
+        return isSuperset(of: other, in: &context)
     }
 
     /// Whether every value valid under this schema is valid under `other`,
@@ -72,7 +40,77 @@ extension JSONSchema {
     }
 }
 
+/// The enclosing titled objects on each side, by anchor, and the pairs of
+/// references already being compared, which a recursive type meets again.
+private struct References {
+    var readers: [String: JSONSchema] = [:]
+    var writers: [String: JSONSchema] = [:]
+    var compared: Set<[String]> = []
+}
+
 private extension JSONSchema {
+    /// Whether this reader schema decodes everything `other` writes. A pair
+    /// of references met again is assumed to hold, since any difference
+    /// shows up on the way around the cycle.
+    func isSuperset(of other: JSONSchema, in references: inout References) -> Bool {
+        references.readers = scope(references.readers)
+        references.writers = other.scope(references.writers)
+        let saved = references
+        defer { (references.readers, references.writers) = (saved.readers, saved.writers) }
+
+        if case .reference(let anchor) = self {
+            guard let reader = references.readers[anchor] else { return false }
+            let pair = [anchor, other.referenceAnchor ?? ""]
+            guard references.compared.insert(pair).inserted else { return true }
+            return reader.isSuperset(of: other, in: &references)
+        }
+        if case .reference(let anchor) = other {
+            guard let writer = references.writers[anchor] else { return false }
+            let pair = ["", anchor]
+            guard references.compared.insert(pair).inserted else { return true }
+            return isSuperset(of: writer, in: &references)
+        }
+
+        switch (self, other) {
+        case (_, .optional(let wrapped)):
+            return isSuperset(of: .null, in: &references) && isSuperset(of: wrapped, in: &references)
+        case (.optional, .null):
+            return true
+        case (.optional(let wrapped), _):
+            return wrapped.isSuperset(of: other, in: &references)
+        case (.null, .null), (.boolean, .boolean), (.number, .number), (.number, .integer):
+            return true
+        case let (.integer(cases, minimum, maximum, _), .integer(otherCases, otherMinimum, otherMaximum, _)):
+            if let otherCases {
+                return otherCases
+                    .filter { Self.integer($0, isAtLeast: otherMinimum, atMost: otherMaximum) }
+                    .allSatisfy { (cases?.contains($0) ?? true) && Self.integer($0, isAtLeast: minimum, atMost: maximum) }
+            }
+            return cases == nil
+                && (otherMinimum ?? .min) >= (minimum ?? .min)
+                && (otherMaximum ?? .max) <= (maximum ?? .max)
+        case let (.string(cases, format, _), .string(otherCases, otherFormat, _)):
+            return (format == nil || format == otherFormat) && Self.cases(cases, include: otherCases)
+        case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)),
+             let (.set(items), .set(otherItems)), let (.dictionary(items), .dictionary(otherItems)):
+            return items.isSuperset(of: otherItems, in: &references)
+        case let (.object(properties, _), .object(otherProperties, _)):
+            return properties.allSatisfy { property in
+                guard let written = otherProperties.first(where: { $0.key == property.key }) else {
+                    return property.value.isOptional
+                }
+                return property.value.isSuperset(of: written.value, in: &references)
+            }
+        default:
+            return false
+        }
+    }
+
+    /// The anchor this schema references, or `nil` when it is not a reference.
+    var referenceAnchor: String? {
+        if case .reference(let anchor) = self { anchor } else { nil }
+    }
+
     /// `nil` permits any value, so it includes every list. A restricted list
     /// never includes an unrestricted one.
     static func cases<Value>(_ cases: Set<Value>?, include other: Set<Value>?) -> Bool {

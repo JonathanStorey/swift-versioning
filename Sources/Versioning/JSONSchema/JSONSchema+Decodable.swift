@@ -21,12 +21,16 @@ extension JSONSchema {
     ///   an unsigned one records a minimum of 0.
     /// - A `Set` records ``set(_:)``, and a `Dictionary` keyed by `String`
     ///   records ``dictionary(_:)``.
+    /// - A type that holds itself through an `Optional`, `Array`, `Set` or
+    ///   `Dictionary`, such as a tree node's children, records a
+    ///   ``reference(_:)`` to itself there.
     /// - A `CaseIterable` raw-value enum records its raw values as the only
     ///   allowed values, for example `.string(cases: ["red", "green"])`.
     ///   A raw-value enum whose placeholder (`""` or `0`) is not a case must
     ///   conform to `CaseIterable`.
     /// - Throws `DecodingError.dataCorrupted` for what `JSONSchema` cannot
-    ///   describe: recursive types, other objects that read their keys at
+    ///   describe: a type that holds itself other than through an `Optional`,
+    ///   `Array`, `Set` or `Dictionary`, other objects that read their keys at
     ///   runtime, and arrays decoded by position. An error the type throws
     ///   itself is wrapped as the `underlyingError` of a `.dataCorrupted`, so
     ///   every failure is a `DecodingError`.
@@ -148,6 +152,7 @@ private final class SchemaRecorder: Decoder {
         case object([(key: String, recorder: SchemaRecorder)], readsAllKeys: Bool)
         case array(SchemaRecorder?)
         case dictionary(SchemaRecorder)
+        case reference(String)
     }
 
     let codingPath: [any CodingKey]
@@ -187,6 +192,7 @@ extension SchemaRecorder {
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
         let path = codingPath.map(\.stringValue)
         if let value = try foundationPlaceholder(type) { return value }
+        if let empty = try referencing(type) { return empty }
         if let dictionary = type as? any StringKeyedDictionary.Type {
             _ = try values().decode(dictionary.valueType)
             guard let value = dictionary.init() as? T else { preconditionFailure("\(T.self) is the dictionary type") }
@@ -195,7 +201,7 @@ extension SchemaRecorder {
 
         let id = ObjectIdentifier(type)
         guard context.visiting.insert(id).inserted else {
-            throw unsupported("\(T.self) contains itself. JSONSchema has no references, so it cannot describe a recursive type.")
+            throw unsupported("\(T.self) contains itself other than through an Optional, Array, Set or Dictionary, so no value of it can be finite.")
         }
         defer { context.visiting.remove(id) }
 
@@ -377,6 +383,8 @@ extension SchemaRecorder {
             base = isUnique ? .set(try element.schema()) : .array(try element.schema())
         case .dictionary(let values):
             base = .dictionary(try values.schema())
+        case .reference(let anchor):
+            base = .reference(anchor)
         }
         return isOptional ? .optional(base) : base
     }
@@ -415,6 +423,63 @@ private extension SchemaRecorder {
         default: return nil
         }
     }
+}
+
+extension SchemaRecorder {
+    /// An empty value of `type` when it holds a type already being recorded
+    /// on this path, such as `[Node]` inside `Node`, with a reference to that
+    /// type recorded in its place.
+    func referencing<T>(_ type: T.Type) throws -> T? {
+        guard let container = type as? any Holder.Type,
+              context.visiting.contains(ObjectIdentifier(container.heldType))
+        else { return nil }
+        let reference = SchemaRecorder.Kind.reference(JSONSchema.anchor(String(describing: container.heldType)))
+        switch container.shape {
+        case .optional:
+            isOptional = true
+            kind = reference
+        case .array, .set:
+            try element().kind = reference
+            isUnique = container.shape == .set
+        case .dictionary:
+            try values().kind = reference
+        }
+        return container.empty as? T
+    }
+}
+
+/// A type that holds values of another type and can be empty, so a type
+/// can hold itself through it.
+private protocol Holder {
+    static var heldType: Any.Type { get }
+    static var shape: HolderShape { get }
+    static var empty: Self { get }
+}
+
+private enum HolderShape { case optional, array, set, dictionary }
+
+extension Optional: Holder {
+    static var heldType: Any.Type { Wrapped.self }
+    static var shape: HolderShape { .optional }
+    static var empty: Self { nil }
+}
+
+extension Array: Holder {
+    static var heldType: Any.Type { Element.self }
+    static var shape: HolderShape { .array }
+    static var empty: Self { [] }
+}
+
+extension Set: Holder {
+    static var heldType: Any.Type { Element.self }
+    static var shape: HolderShape { .set }
+    static var empty: Self { [] }
+}
+
+extension Dictionary: Holder where Key == String {
+    static var heldType: Any.Type { Value.self }
+    static var shape: HolderShape { .dictionary }
+    static var empty: Self { [:] }
 }
 
 /// A dictionary keyed by `String`, which `JSONEncoder` writes as an object
@@ -502,6 +567,12 @@ private struct KeyedRecorder<Key: CodingKey>: KeyedDecodingContainerProtocol {
 
     func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
         try recorder.child(for: key).decode(type)
+    }
+
+    /// Records the property as an optional `T`, so a type that holds itself
+    /// here records a reference instead.
+    func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
+        try recorder.child(for: key).decode(T?.self)
     }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> {
