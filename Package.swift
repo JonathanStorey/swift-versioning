@@ -4,13 +4,13 @@ import PackageDescription
 
 let package = Package(
     name: "swift-versioning",
-    // Floors match the minimum deployment targets of the Swift Testing module.
+    // Floors match the first releases with `UInt128` and `Mutex`, which checksums and timestamps use.
     platforms: [
-        .macOS(.v10_15),
-        .iOS(.v13),
-        .tvOS(.v13),
-        .watchOS(.v6),
-        .visionOS(.v1),
+        .macOS(.v15),
+        .iOS(.v18),
+        .tvOS(.v18),
+        .watchOS(.v11),
+        .visionOS(.v2),
     ],
     products: [
         .library(name: "Versioning", targets: ["Versioning"]),

@@ -3,14 +3,14 @@ import Foundation
 /// A schema's `id` is computed from the schema alone, so it is the same on
 /// every launch, platform and Swift version, and equal schemas share it.
 ///
-/// The id is a 128-bit MurmurHash3 (x64, seed 0) of the schema's JSON text
-/// with every object's keys sorted. Sorting makes property order irrelevant,
+/// The id is the ``Checksum`` of the schema's JSON text, its UTF-8 bytes
+/// digested plainly, with every object's keys sorted. Sorting makes property order irrelevant,
 /// matching `==`. Titles and annotations are left out, as `==` ignores them. The id is not an RFC 9562 UUID and carries no version bits.
 extension JSONSchema: Identifiable {
     /// Computed on every access by writing and hashing the whole schema.
     /// Store it when you need it repeatedly, such as in a SwiftUI `ForEach`.
     public var id: UUID {
-        UUID(stableHashOf: untitled.unannotated.body.canonicalized().description)
+        untitled.unannotated.body.canonicalized().description.checksum(using: Digester(encoding: .bytes)).uuid
     }
 }
 

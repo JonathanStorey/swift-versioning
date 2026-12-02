@@ -181,7 +181,8 @@ current.contains(storedJSON)     // V2 can decode this stored value
 
 ### Identity
 
-`id` is a stable `UUID` computed from the schema alone. It is the same on every
+`id` is a stable `UUID` computed from the schema alone: the ``Checksum`` of
+its JSON text with every object's keys sorted. It is the same on every
 platform, launch and Swift version, and equal schemas share it, so it works as
 a version tag for stored data. Compatibility is not transitive, so use the
 checks above rather than comparing ids when versions differ.
@@ -380,10 +381,38 @@ let merged = try DefaultMerge<JSONRepresentation>(favoring: .ours, for: Note.sel
 let strict = try DefaultMerge<JSONRepresentation>(using: schema).merge(base: base, ours: ours, theirs: theirs)  // throws on a conflict
 ```
 
+## Checksums and timestamps
+
+A `Checksum` is the first 16 bytes of a SHA-256 digest, stable across
+launches, platforms and languages, so it can be stored or compared with one
+computed elsewhere. A type conforms to `Digestible` the way it would to
+`Hashable`:
+
+```swift
+struct Account: Digestible {
+    var id: UUID
+    var name: String
+
+    func digest(into digester: inout Digester) {
+        digester.combine(id)
+        digester.combine(name)
+    }
+}
+
+let checksum = account.checksum()                                  // typed: deterministic CBOR
+let file = data.checksum(using: Digester(encoding: .bytes))        // the plain bytes, like shasum
+```
+
+The digester hashes as values arrive, so a large file is never held twice.
+
+`UUID.timestamp` is a time-ordered version 7 UUID that stores its `Date`
+exactly, and `Date(_:)` reads it back. UUIDs made in one process keep their
+creation order, even when the clock repeats a reading or steps backward.
+
 ## Requirements
 
 - Swift 6.0 or later (Xcode 16+)
-- macOS 10.15, iOS 13, tvOS 13, watchOS 6, visionOS 1
+- macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2
 
 ## Testing
 
