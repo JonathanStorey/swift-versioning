@@ -285,6 +285,23 @@ import Testing
         #expect(try JSONRepresentation(byDouble).decode([Double: String].self) == byDouble)
     }
 
+    @Test func longNumbersKeepEveryDigit() throws {
+        let text = #"{"big":123456789012345678901234,"half":0.5,"huge":1.7976931348623157e308,"pi":3.1415926535897932384626433832795028841,"tiny":5e-324}"#
+        let value = try JSONDecoder().decode(JSONRepresentation.self, from: Data(text.utf8))
+        #expect(value["half"] == .number("0.5"), "A number Double holds keeps its text.")
+        #expect(value["tiny"] == .number("5e-324"), "A number too small for Decimal keeps Double's text.")
+        #expect(value["huge"] == .number("1.7976931348623157e+308"), "A number too large for Decimal keeps Double's text.")
+        guard #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *) else { return }
+        #expect(value["pi"] == .number("3.1415926535897932384626433832795028841"))
+        #expect(value["big"] == .number("123456789012345678901234"))
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let written = String(decoding: try encoder.encode(value), as: UTF8.self)
+        #expect(written.contains(#""pi":3.1415926535897932384626433832795028841"#), "\(written)")
+        #expect(written.contains(#""big":123456789012345678901234"#), "\(written)")
+    }
+
     @Test func decimalNaNThrows() {
         struct Price: Encodable { var amount = Decimal.nan }
         #expect(throws: EncodingError.self) { try JSONRepresentation(Decimal.nan) }
