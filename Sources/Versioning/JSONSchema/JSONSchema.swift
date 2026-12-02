@@ -5,6 +5,11 @@
 /// `integer` and `number` are separate, `set` and `dictionary` have cases of
 /// their own, and there is no `required` list. Every property is required
 /// unless its schema is ``optional(_:)``.
+///
+/// `title` names the Swift type a schema was recorded from, such as `Note`
+/// for a struct or `Priority` for a raw-value enum. It is an annotation
+/// only: it never changes equality, hashing, compatibility or `id`, so
+/// renaming a type keeps its schema the same.
 public indirect enum JSONSchema: Sendable {
     public typealias Properties = [(key: String, value: JSONSchema)]
 
@@ -13,20 +18,20 @@ public indirect enum JSONSchema: Sendable {
     /// A whole number. `cases` lists the raw values of an `Int` raw-value enum,
     /// the only values permitted, and `nil` permits any integer. `minimum`
     /// and `maximum` are inclusive bounds, such as `0...255` for `UInt8`.
-    case integer(cases: Set<Int64>? = nil, minimum: Int64? = nil, maximum: Int64? = nil)
-    /// A number. `format` says what the number holds, such as a `Date`, and
-    /// `nil` means a plain `Double` or `Float`.
+    case integer(cases: Set<Int64>? = nil, minimum: Int64? = nil, maximum: Int64? = nil, title: String? = nil)
+    /// A number. `format` says what the number holds, such as a `Date` or a
+    /// `Float`, and `nil` means a plain `Double`.
     case number(format: Format? = nil)
     /// A string. `cases` lists the raw values of a `String` raw-value enum,
     /// the only values permitted, and `nil` permits any string. `format`
     /// says what the text holds, such as a `UUID`.
-    case string(cases: Set<String>? = nil, format: Format? = nil)
+    case string(cases: Set<String>? = nil, format: Format? = nil, title: String? = nil)
     case array(JSONSchema)
     /// An array whose elements are all different, as `Set` writes.
     case set(JSONSchema)
     /// An object. Property names must be unique, and writing ``json`` checks
     /// this in debug builds.
-    case object(Properties)
+    case object(Properties, title: String? = nil)
     /// An object with any keys and values of one schema, as a `Dictionary`
     /// keyed by `String` writes.
     case dictionary(JSONSchema)
@@ -34,14 +39,18 @@ public indirect enum JSONSchema: Sendable {
     /// Nested optionals mean the same as one, as with `Int??` in JSON, so
     /// `.optional(.optional(x))` equals, hashes and writes as `.optional(x)`.
     case optional(JSONSchema)
+    /// The enclosing object whose `title` names `anchor`, written as
+    /// `"$ref": "#<anchor>"`, so a recursive type, such as a tree node that
+    /// holds its children, has a finite schema.
+    case reference(String)
 }
 
 extension JSONSchema {
     /// What a string or number holds, written with the JSON Schema 2020-12
     /// keyword for it.
     ///
-    /// `date` and `decimal` describe numbers, and the others describe
-    /// strings. The two number formats are custom names, which 2020-12
+    /// `date`, `decimal` and `float` describe numbers, and the others
+    /// describe strings. The number formats are custom names, which 2020-12
     /// allows: a validator that does not know a format treats it as an
     /// annotation and accepts every number.
     public enum Format: String, CaseIterable, Hashable, Sendable {
@@ -58,10 +67,13 @@ extension JSONSchema {
         /// A `Decimal`, written as `"format": "decimal"`. Its text is exact,
         /// such as `0.1`, where a `Double` would round it.
         case decimal
+        /// A `Float`, written as `"format": "float"`, the name OpenAPI uses.
+        /// It keeps about 7 significant digits, where a `Double` keeps about 15.
+        case float
 
         /// Whether the format describes a number rather than a string.
         var isNumeric: Bool {
-            self == .date || self == .decimal
+            self == .date || self == .decimal || self == .float
         }
     }
 }
@@ -75,6 +87,58 @@ extension JSONSchema {
     var flattened: JSONSchema {
         if case .optional(.optional(let inner)) = self { JSONSchema.optional(inner).flattened } else { self }
     }
+
+    /// The name of the Swift type this schema was recorded from, or `nil`.
+    public var title: String? {
+        switch self {
+        case .integer(_, _, _, let title), .string(_, _, let title), .object(_, let title): title
+        default: nil
+        }
+    }
+
+    /// The schema without any title, at every depth.
+    var untitled: JSONSchema {
+        switch self {
+        case let .integer(cases, minimum, maximum, _): .integer(cases: cases, minimum: minimum, maximum: maximum)
+        case let .string(cases, format, _): .string(cases: cases, format: format)
+        case let .object(properties, _): .object(properties.map { (key: $0.key, value: $0.value.untitled) })
+        case .array(let items): .array(items.untitled)
+        case .set(let items): .set(items.untitled)
+        case .dictionary(let values): .dictionary(values.untitled)
+        case .optional(let wrapped): .optional(wrapped.untitled)
+        case .null, .boolean, .number, .reference: self
+        }
+    }
+
+    /// The anchor that names an object titled `title` and its references:
+    /// the title with every character JSON Schema does not allow in an
+    /// anchor replaced by `_`, such as `Tree_Int_` for `Tree<Int>`.
+    static func anchor(_ title: String) -> String {
+        let allowed = title.enumerated().map { index, character -> Character in
+            let isAllowed = character.isASCII && (character.isLetter || character == "_" || index > 0 && (character.isNumber || "-.".contains(character)))
+            return isAllowed ? character : "_"
+        }
+        return String(allowed)
+    }
+
+    /// `scope` with this schema added under its anchor, when it is a titled
+    /// object that references may point to.
+    func scope(_ scope: [String: JSONSchema]) -> [String: JSONSchema] {
+        guard case .object(_, let title?) = self else { return scope }
+        var scope = scope
+        scope[Self.anchor(title)] = self
+        return scope
+    }
+
+    /// Whether `reference(anchor)` appears anywhere inside this schema.
+    func references(_ anchor: String) -> Bool {
+        switch self {
+        case .reference(let name): name == anchor
+        case .object(let properties, _): properties.contains { $0.value.references(anchor) }
+        case .array(let items), .set(let items), .dictionary(let items), .optional(let items): items.references(anchor)
+        default: false
+        }
+    }
 }
 
 // Tuples cannot conform to protocols, so `Equatable` and `Hashable` are
@@ -85,10 +149,11 @@ extension JSONSchema: Hashable {
         switch (lhs.flattened, rhs.flattened) {
         case (.null, .null), (.boolean, .boolean): true
         case let (.number(l), .number(r)): l == r
-        case let (.integer(l, lMin, lMax), .integer(r, rMin, rMax)): (l, lMin, lMax) == (r, rMin, rMax)
-        case let (.string(l, lFormat), .string(r, rFormat)): l == r && lFormat == rFormat
+        case let (.integer(l, lMin, lMax, _), .integer(r, rMin, rMax, _)): (l, lMin, lMax) == (r, rMin, rMax)
+        case let (.string(l, lFormat, _), .string(r, rFormat, _)): l == r && lFormat == rFormat
         case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.dictionary(l), .dictionary(r)), let (.optional(l), .optional(r)): l == r
-        case let (.object(l), .object(r)): l.hasSamePairs(as: r)
+        case let (.object(l, _), .object(r, _)): l.hasSamePairs(as: r)
+        case let (.reference(l), .reference(r)): l == r
         default: false
         }
     }
@@ -97,7 +162,7 @@ extension JSONSchema: Hashable {
         switch flattened {
         case .null: hasher.combine(0)
         case .boolean: hasher.combine(1)
-        case .integer(let cases, let minimum, let maximum):
+        case .integer(let cases, let minimum, let maximum, _):
             hasher.combine(2)
             hasher.combine(cases)
             hasher.combine(minimum)
@@ -105,14 +170,14 @@ extension JSONSchema: Hashable {
         case .number(let format):
             hasher.combine(3)
             hasher.combine(format)
-        case .string(let cases, let format):
+        case .string(let cases, let format, _):
             hasher.combine(4)
             hasher.combine(cases)
             hasher.combine(format)
         case .array(let items):
             hasher.combine(5)
             hasher.combine(items)
-        case .object(let properties):
+        case .object(let properties, _):
             hasher.combine(6)
             properties.hashPairsIgnoringOrder(into: &hasher)
         case .optional(let wrapped):
@@ -124,6 +189,9 @@ extension JSONSchema: Hashable {
         case .dictionary(let values):
             hasher.combine(9)
             hasher.combine(values)
+        case .reference(let anchor):
+            hasher.combine(10)
+            hasher.combine(anchor)
         }
     }
 }

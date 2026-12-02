@@ -37,7 +37,7 @@ extension JSONRepresentation {
             return lhs.count == rhs.count && lhs.allSatisfy { pair in
                 rhs.first { $0.key == pair.key }.map { $0.value.isEquivalent(to: pair.value, under: values) } ?? false
             }
-        case let (.object(properties)?, .object, .object):
+        case let (.object(properties, _)?, .object, .object):
             return properties.allSatisfy { property in
                 let schema = property.value
                 let lhs = self[property.key], rhs = other[property.key]

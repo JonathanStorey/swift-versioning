@@ -99,14 +99,28 @@ JSON's shape:
 | `Data` | `.string(format: .base64)` | `"contentEncoding": "base64"` |
 | `Date` | `.number(format: .date)` | `"format": "seconds-since-2001"` |
 | `Decimal` | `.number(format: .decimal)` | `"format": "decimal"` |
+| `Float` | `.number(format: .float)` | `"format": "float"` |
 | `Int8`, `UInt16`, … | `.integer(minimum: -128, maximum: 127)` | `"minimum"`, `"maximum"` |
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
 | `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
 
-`seconds-since-2001` and `decimal` are custom formats, which 2020-12 allows. A
-validator that does not know them accepts any number, and a `Date` or
-`Decimal` property decodes any number, so they never change compatibility.
+A struct, class or raw-value enum also records its Swift name as a `title`,
+such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
+the schema without changing what it accepts. Equality, compatibility and `id`
+ignore it, so renaming a type keeps its schema the same.
+
+A type that holds itself through an `Optional`, `Array`, `Set` or
+`Dictionary`, such as a tree node's children, records a reference to itself
+there. The enclosing object declares `"$anchor": "Node"` and the recursive
+spot writes `"$ref": "#Node"`, both 2020-12 keywords, so the schema stays
+finite. `contains` and compatibility follow references. Merging and
+differences treat a referenced value as one without a schema.
+
+`seconds-since-2001`, `decimal` and `float` are custom formats, which 2020-12
+allows. A validator that does not know them accepts any number, and a `Date`,
+`Decimal` or `Float` property decodes any number, so they never change
+compatibility.
 
 `Int`, `Int64`, `UInt` and `UInt64` have no upper bound, so a schema is the
 same on every platform. Stored schemas are read back with `Codable`, with or

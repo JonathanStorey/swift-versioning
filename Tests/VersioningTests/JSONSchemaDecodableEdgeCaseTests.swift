@@ -131,7 +131,7 @@ private struct Outer: Decodable {
 }
 
 private final class Inner: Decodable {
-    var outer: Outer?
+    var outer: Outer
 }
 
 private struct CustomFailure: Error {}
@@ -305,7 +305,7 @@ private struct Trunk: Codable {
         let elapsed = Date().timeIntervalSince(start)
         #expect(elapsed < 10, "200 recordings of a ~600-property type took \(elapsed) seconds")
 
-        guard case .object(let branches) = schema, case .object(let leaves)? = branches.first.map(\.value) else {
+        guard case .object(let branches, _) = schema, case .object(let leaves, _)? = branches.first.map(\.value) else {
             Issue.record("Expected nested objects")
             return
         }

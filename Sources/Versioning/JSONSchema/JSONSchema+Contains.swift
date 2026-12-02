@@ -20,38 +20,50 @@ extension JSONSchema {
     /// A schema is the set of values its type decodes, so this agrees with
     /// the set relations: when `a.isSubset(of: b)` and `a.contains(v)`, then
     /// `b.contains(v)`.
+    ///
+    /// A `reference` is checked against the enclosing object it names.
     public func contains(_ value: JSONRepresentation) -> Bool {
+        contains(value, in: [:])
+    }
+}
+
+private extension JSONSchema {
+    /// Whether this schema contains `value`, where `scope` holds each
+    /// enclosing titled object by its anchor, for references to find.
+    func contains(_ value: JSONRepresentation, in scope: [String: JSONSchema]) -> Bool {
+        let scope = self.scope(scope)
         switch (self, value) {
+        case (.reference(let anchor), _):
+            return scope[anchor]?.contains(value, in: scope) ?? false
         case (.optional, .null), (.null, .null), (.boolean, .bool):
-            true
+            return true
         case (.optional(let wrapped), _):
-            wrapped.contains(value)
+            return wrapped.contains(value, in: scope)
         case (.number, .number):
-            value.doubleValue != nil
-        case let (.integer(cases, minimum, maximum), .number):
+            return value.doubleValue != nil
+        case let (.integer(cases, minimum, maximum, _), .number):
             if let integer = value.int64Value ?? value.doubleValue.flatMap(Int64.init(exactly:)) {
-                (cases?.contains(integer) ?? true) && Self.integer(integer, isAtLeast: minimum, atMost: maximum)
-            } else {
-                // Above `Int64.max`, so only an unbounded integer holds it.
-                cases == nil && maximum == nil && (value.uint64Value ?? value.doubleValue.flatMap(UInt64.init(exactly:))) != nil
+                return (cases?.contains(integer) ?? true) && Self.integer(integer, isAtLeast: minimum, atMost: maximum)
             }
-        case let (.string(cases, format), .string(text)):
-            (cases?.contains(text) ?? true) && (format?.accepts(text) ?? true)
+            // Above `Int64.max`, so only an unbounded integer holds it.
+            return cases == nil && maximum == nil && (value.uint64Value ?? value.doubleValue.flatMap(UInt64.init(exactly:))) != nil
+        case let (.string(cases, format, _), .string(text)):
+            return (cases?.contains(text) ?? true) && (format?.accepts(text) ?? true)
         case let (.array(items), .array(elements)):
-            elements.allSatisfy(items.contains)
+            return elements.allSatisfy { items.contains($0, in: scope) }
         case let (.set(items), .array(elements)):
-            elements.allSatisfy(items.contains) && elements.indices.allSatisfy { index in
+            return elements.allSatisfy { items.contains($0, in: scope) } && elements.indices.allSatisfy { index in
                 elements[..<index].allSatisfy { !$0.isEquivalent(to: elements[index]) }
             }
         case let (.dictionary(values), .object(pairs)):
-            pairs.allSatisfy { values.contains($0.value) }
-        case let (.object(properties), .object):
-            properties.allSatisfy { property in
+            return pairs.allSatisfy { values.contains($0.value, in: scope) }
+        case let (.object(properties, _), .object):
+            return properties.allSatisfy { property in
                 guard let written = value[property.key] else { return property.value.isOptional }
-                return property.value.contains(written)
+                return property.value.contains(written, in: scope)
             }
         default:
-            false
+            return false
         }
     }
 }
@@ -63,7 +75,7 @@ extension JSONSchema.Format {
         case .uuid: UUID(uuidString: text) != nil
         case .uriReference: URL(string: text) != nil
         case .base64: Data(base64Encoded: text) != nil
-        case .date, .decimal: false
+        case .date, .decimal, .float: false
         }
     }
 }

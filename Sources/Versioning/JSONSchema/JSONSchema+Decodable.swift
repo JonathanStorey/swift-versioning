@@ -14,19 +14,23 @@ extension JSONSchema {
     /// `.convertToSnakeCase` or `.iso8601` are not reflected. Declare wire
     /// names with `CodingKeys` instead, which the schema respects.
     ///
-    /// - `Date` and `Decimal` record `.number`, and `URL`, `Data` and `UUID`
+    /// - `Date`, `Decimal` and `Float` record `.number`, and `URL`, `Data` and `UUID`
     ///   record `.string`, each with a ``Format``, matching `JSONEncoder`'s
     ///   default strategies.
     /// - A fixed-width integer narrower than 64 bits records its bounds, and
     ///   an unsigned one records a minimum of 0.
     /// - A `Set` records ``set(_:)``, and a `Dictionary` keyed by `String`
     ///   records ``dictionary(_:)``.
+    /// - A type that holds itself through an `Optional`, `Array`, `Set` or
+    ///   `Dictionary`, such as a tree node's children, records a
+    ///   ``reference(_:)`` to itself there.
     /// - A `CaseIterable` raw-value enum records its raw values as the only
     ///   allowed values, for example `.string(cases: ["red", "green"])`.
     ///   A raw-value enum whose placeholder (`""` or `0`) is not a case must
     ///   conform to `CaseIterable`.
     /// - Throws `DecodingError.dataCorrupted` for what `JSONSchema` cannot
-    ///   describe: recursive types, other objects that read their keys at
+    ///   describe: a type that holds itself other than through an `Optional`,
+    ///   `Array`, `Set` or `Dictionary`, other objects that read their keys at
     ///   runtime, and arrays decoded by position. An error the type throws
     ///   itself is wrapped as the `underlyingError` of a `.dataCorrupted`, so
     ///   every failure is a `DecodingError`.
@@ -148,6 +152,7 @@ private final class SchemaRecorder: Decoder {
         case object([(key: String, recorder: SchemaRecorder)], readsAllKeys: Bool)
         case array(SchemaRecorder?)
         case dictionary(SchemaRecorder)
+        case reference(String)
     }
 
     let codingPath: [any CodingKey]
@@ -160,6 +165,8 @@ private final class SchemaRecorder: Decoder {
     /// Keys checked with `contains(_:)`. A type that checks for a key before
     /// decoding it treats the key as optional.
     var checkedKeys: Set<String> = []
+    /// The name of the type recorded as an object here.
+    var title: String?
 
     init(codingPath: [any CodingKey], context: Context) {
         self.codingPath = codingPath
@@ -185,6 +192,7 @@ extension SchemaRecorder {
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
         let path = codingPath.map(\.stringValue)
         if let value = try foundationPlaceholder(type) { return value }
+        if let empty = try referencing(type) { return empty }
         if let dictionary = type as? any StringKeyedDictionary.Type {
             _ = try values().decode(dictionary.valueType)
             guard let value = dictionary.init() as? T else { preconditionFailure("\(T.self) is the dictionary type") }
@@ -193,7 +201,7 @@ extension SchemaRecorder {
 
         let id = ObjectIdentifier(type)
         guard context.visiting.insert(id).inserted else {
-            throw unsupported("\(T.self) contains itself. JSONSchema has no references, so it cannot describe a recursive type.")
+            throw unsupported("\(T.self) contains itself other than through an Optional, Array, Set or Dictionary, so no value of it can be finite.")
         }
         defer { context.visiting.remove(id) }
 
@@ -207,6 +215,8 @@ extension SchemaRecorder {
             value = try construct(type)
         }
         recordCases(of: type)
+        // The innermost type names an object first, so an `Optional` around it keeps its name.
+        if case .object = kind, title == nil { title = String(describing: type) }
         if let mergeable = type as? any (Mergeable & Codable).Type {
             context.mergeables[self.path] = mergeable
         }
@@ -252,15 +262,15 @@ extension SchemaRecorder {
     func recordCases<T>(of type: T.Type) {
         guard case .scalar(let schema) = kind, let rawValues = rawValues(of: type) else { return }
         switch schema {
-        case .string(nil, nil):
+        case .string(nil, nil, _):
             let strings = rawValues.compactMap { $0 as? String }
             if strings.count == rawValues.count {
-                kind = .scalar(.string(cases: Set(strings)))
+                kind = .scalar(.string(cases: Set(strings), title: String(describing: type)))
             }
-        case .integer(nil, _, _):
+        case .integer(nil, _, _, _):
             let integers = rawValues.compactMap { ($0 as? any BinaryInteger).flatMap { Int64(exactly: $0) } }
             if integers.count == rawValues.count {
-                kind = .scalar(.integer(cases: Set(integers)))
+                kind = .scalar(.integer(cases: Set(integers), title: String(describing: type)))
             }
         default:
             break
@@ -367,12 +377,14 @@ extension SchemaRecorder {
                 let schema = try property.recorder.schema()
                 let isChecked = checkedKeys.contains(property.key) && !schema.isOptional
                 return (key: property.key, value: isChecked ? .optional(schema) : schema)
-            })
+            }, title: title)
         case .array(let element):
             guard let element else { throw unsupported("No array element was decoded.") }
             base = isUnique ? .set(try element.schema()) : .array(try element.schema())
         case .dictionary(let values):
             base = .dictionary(try values.schema())
+        case .reference(let anchor):
+            base = .reference(anchor)
         }
         return isOptional ? .optional(base) : base
     }
@@ -411,6 +423,63 @@ private extension SchemaRecorder {
         default: return nil
         }
     }
+}
+
+extension SchemaRecorder {
+    /// An empty value of `type` when it holds a type already being recorded
+    /// on this path, such as `[Node]` inside `Node`, with a reference to that
+    /// type recorded in its place.
+    func referencing<T>(_ type: T.Type) throws -> T? {
+        guard let container = type as? any Holder.Type,
+              context.visiting.contains(ObjectIdentifier(container.heldType))
+        else { return nil }
+        let reference = SchemaRecorder.Kind.reference(JSONSchema.anchor(String(describing: container.heldType)))
+        switch container.shape {
+        case .optional:
+            isOptional = true
+            kind = reference
+        case .array, .set:
+            try element().kind = reference
+            isUnique = container.shape == .set
+        case .dictionary:
+            try values().kind = reference
+        }
+        return container.empty as? T
+    }
+}
+
+/// A type that holds values of another type and can be empty, so a type
+/// can hold itself through it.
+private protocol Holder {
+    static var heldType: Any.Type { get }
+    static var shape: HolderShape { get }
+    static var empty: Self { get }
+}
+
+private enum HolderShape { case optional, array, set, dictionary }
+
+extension Optional: Holder {
+    static var heldType: Any.Type { Wrapped.self }
+    fileprivate static var shape: HolderShape { .optional }
+    static var empty: Self { nil }
+}
+
+extension Array: Holder {
+    static var heldType: Any.Type { Element.self }
+    fileprivate static var shape: HolderShape { .array }
+    static var empty: Self { [] }
+}
+
+extension Set: Holder {
+    static var heldType: Any.Type { Element.self }
+    fileprivate static var shape: HolderShape { .set }
+    static var empty: Self { [] }
+}
+
+extension Dictionary: Holder where Key == String {
+    static var heldType: Any.Type { Value.self }
+    fileprivate static var shape: HolderShape { .dictionary }
+    static var empty: Self { [:] }
 }
 
 /// A dictionary keyed by `String`, which `JSONEncoder` writes as an object
@@ -484,7 +553,7 @@ private struct KeyedRecorder<Key: CodingKey>: KeyedDecodingContainerProtocol {
     func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool { try recorder.child(for: key).scalar(.boolean, false) }
     func decode(_ type: String.Type, forKey key: Key) throws -> String { try recorder.child(for: key).scalar(.string(), "") }
     func decode(_ type: Double.Type, forKey key: Key) throws -> Double { try recorder.child(for: key).scalar(.number(), 0) }
-    func decode(_ type: Float.Type, forKey key: Key) throws -> Float { try recorder.child(for: key).scalar(.number(), 0) }
+    func decode(_ type: Float.Type, forKey key: Key) throws -> Float { try recorder.child(for: key).scalar(.number(format: .float), 0) }
     func decode(_ type: Int.Type, forKey key: Key) throws -> Int { try recorder.child(for: key).scalar(.integer(for: type), 0) }
     func decode(_ type: Int8.Type, forKey key: Key) throws -> Int8 { try recorder.child(for: key).scalar(.integer(for: type), 0) }
     func decode(_ type: Int16.Type, forKey key: Key) throws -> Int16 { try recorder.child(for: key).scalar(.integer(for: type), 0) }
@@ -498,6 +567,12 @@ private struct KeyedRecorder<Key: CodingKey>: KeyedDecodingContainerProtocol {
 
     func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
         try recorder.child(for: key).decode(type)
+    }
+
+    /// Records the property as an optional `T`, so a type that holds itself
+    /// here records a reference instead.
+    func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
+        try recorder.child(for: key).decode(T?.self)
     }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> {
@@ -543,7 +618,7 @@ private struct UnkeyedRecorder: UnkeyedDecodingContainer {
     mutating func decode(_ type: Bool.Type) throws -> Bool { try nextElement().scalar(.boolean, false) }
     mutating func decode(_ type: String.Type) throws -> String { try nextElement().scalar(.string(), "") }
     mutating func decode(_ type: Double.Type) throws -> Double { try nextElement().scalar(.number(), 0) }
-    mutating func decode(_ type: Float.Type) throws -> Float { try nextElement().scalar(.number(), 0) }
+    mutating func decode(_ type: Float.Type) throws -> Float { try nextElement().scalar(.number(format: .float), 0) }
     mutating func decode(_ type: Int.Type) throws -> Int { try nextElement().scalar(.integer(for: type), 0) }
     mutating func decode(_ type: Int8.Type) throws -> Int8 { try nextElement().scalar(.integer(for: type), 0) }
     mutating func decode(_ type: Int16.Type) throws -> Int16 { try nextElement().scalar(.integer(for: type), 0) }
@@ -587,7 +662,7 @@ private struct SingleValueRecorder: SingleValueDecodingContainer {
     func decode(_ type: Bool.Type) throws -> Bool { try recorder.scalar(.boolean, false) }
     func decode(_ type: String.Type) throws -> String { try recorder.scalar(.string(), "") }
     func decode(_ type: Double.Type) throws -> Double { try recorder.scalar(.number(), 0) }
-    func decode(_ type: Float.Type) throws -> Float { try recorder.scalar(.number(), 0) }
+    func decode(_ type: Float.Type) throws -> Float { try recorder.scalar(.number(format: .float), 0) }
     func decode(_ type: Int.Type) throws -> Int { try recorder.scalar(.integer(for: type), 0) }
     func decode(_ type: Int8.Type) throws -> Int8 { try recorder.scalar(.integer(for: type), 0) }
     func decode(_ type: Int16.Type) throws -> Int16 { try recorder.scalar(.integer(for: type), 0) }

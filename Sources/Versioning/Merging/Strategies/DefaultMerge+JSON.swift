@@ -139,7 +139,7 @@ private extension JSONMerge {
     /// the element is an object with that property.
     func idPath(at elementPath: JSONRepresentation.Path, element: JSONSchema) -> JSONRepresentation.Path? {
         if let idPath = identifiers[elementPath] { return idPath }
-        guard case .object(let properties) = element.unwrapped, properties.contains(where: { $0.key == "id" }) else { return nil }
+        guard case .object(let properties, _) = element.unwrapped, properties.contains(where: { $0.key == "id" }) else { return nil }
         return ["id"]
     }
 
@@ -203,7 +203,7 @@ private extension JSONMerge {
         }
 
         switch (schema?.unwrapped, merged) {
-        case (.object(let properties)?, .object(let pairs)):
+        case (.object(let properties, _)?, .object(let pairs)):
             var result: JSONRepresentation.Object = []
             for pair in pairs {
                 let schema = properties.first { $0.key == pair.key }?.value
@@ -294,7 +294,7 @@ private extension JSONSchema {
         var current: JSONSchema? = self
         for segment in path {
             current = switch (current?.unwrapped, segment) {
-            case (.object(let properties)?, .key(let key)): properties.first { $0.key == key }?.value
+            case (.object(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
             case (.dictionary(let value)?, .key): value
             case (.array(let element)?, .index), (.set(let element)?, .index): element
             default: nil
@@ -310,7 +310,7 @@ private extension JSONSchema {
         var spelled: JSONRepresentation.Path = []
         for segment in path {
             switch (current?.unwrapped, segment) {
-            case (.object(let properties)?, .key(let key)):
+            case (.object(let properties, _)?, .key(let key)):
                 spelled.append(segment)
                 current = properties.first { $0.key == key }?.value
             case (.dictionary(let value)?, .key):

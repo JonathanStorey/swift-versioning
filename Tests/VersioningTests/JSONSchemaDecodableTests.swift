@@ -87,6 +87,10 @@ private final class LinkedNode: Codable {
     var next: LinkedNode?
 }
 
+private final class Loop: Codable {
+    var next: Loop
+}
+
 private struct WithDictionary: Codable {
     var counts: [String: Int]
 }
@@ -115,7 +119,7 @@ private struct Pair: Decodable {
         #expect(try JSONSchema(for: Int.self) == .integer())
         #expect(try JSONSchema(for: UInt8.self) == .integer(minimum: 0, maximum: 255))
         #expect(try JSONSchema(for: Double.self) == .number())
-        #expect(try JSONSchema(for: Float.self) == .number())
+        #expect(try JSONSchema(for: Float.self) == .number(format: .float))
         #expect(try JSONSchema(for: Int?.self) == .optional(.integer()))
         #expect(try JSONSchema(for: [String].self) == .array(.string()))
         #expect(try JSONSchema(for: [Int?].self) == .array(.optional(.integer())))
@@ -133,7 +137,7 @@ private struct Pair: Decodable {
     }
 
     @Test func propertiesFollowDeclarationOrder() throws {
-        guard case .object(let properties) = try JSONSchema(for: Person.self) else {
+        guard case .object(let properties, _) = try JSONSchema(for: Person.self) else {
             Issue.record("Expected an object")
             return
         }
@@ -192,16 +196,22 @@ private struct Pair: Decodable {
     @Test func schemaKeysMatchJSONEncoderOutput() throws {
         let person = Person(name: "Ada", age: 36, nickname: "A", scores: [9.5])
         let encoded = try JSONDecoder().decode(JSONRepresentation.self, from: JSONEncoder().encode(person))
-        guard case .object(let object) = encoded, case .object(let properties) = try JSONSchema(for: Person.self) else {
+        guard case .object(let object) = encoded, case .object(let properties, _) = try JSONSchema(for: Person.self) else {
             Issue.record("Expected objects")
             return
         }
         #expect(Set(object.map(\.key)) == Set(properties.map(\.key)))
     }
 
-    @Test func recursiveTypesThrow() {
-        #expect(throws: DecodingError.self) { try JSONSchema(for: Tree.self) }
-        #expect(throws: DecodingError.self) { try JSONSchema(for: LinkedNode.self) }
+    @Test func recursiveTypesReferenceThemselves() throws {
+        let tree = try JSONSchema(for: Tree.self)
+        #expect(tree == .object([(key: "value", value: .integer()), (key: "children", value: .array(.reference("Tree")))]))
+        let list = try JSONSchema(for: LinkedNode.self)
+        #expect(list == .object([(key: "value", value: .integer()), (key: "next", value: .optional(.reference("LinkedNode")))]))
+    }
+
+    @Test func aTypeThatHoldsItselfDirectlyThrows() {
+        #expect(throws: DecodingError.self) { try JSONSchema(for: Loop.self) }
     }
 
     @Test func stringKeyedDictionariesRecordTheirValues() throws {
@@ -220,5 +230,96 @@ private struct Pair: Decodable {
 
     @Test func positionalArraysThrow() {
         #expect(throws: DecodingError.self) { try JSONSchema(for: Pair.self) }
+    }
+}
+
+@Suite struct JSONSchemaTitleTests {
+    enum Priority: String, Codable, CaseIterable { case low, high }
+    enum Level: Int, Codable, CaseIterable { case one = 1, two }
+    struct Address: Codable { var city: String }
+    struct Contact: Codable {
+        var name: String
+        var priority: Priority
+        var level: Level?
+        var home: Address?
+        var tags: [String]
+    }
+
+    @Test func namedTypesRecordTheirTitles() throws {
+        let schema = try JSONSchema(for: Contact.self)
+        #expect(schema.title == "Contact")
+        guard case .object(let properties, _) = schema else { Issue.record("Not an object"); return }
+        let byName = Dictionary(uniqueKeysWithValues: properties.map { ($0.key, $0.value) })
+        #expect(byName["name"]?.title == nil, "A plain String has no name of its own.")
+        #expect(byName["priority"]?.title == "Priority")
+        #expect(byName["tags"]?.title == nil)
+        guard case .optional(let level)? = byName["level"], case .optional(let home)? = byName["home"] else {
+            Issue.record("Not optional"); return
+        }
+        #expect(level.title == "Level")
+        #expect(home.title == "Address", "An Optional keeps the name of what it wraps.")
+    }
+
+    @Test func titlesAreWrittenAndReadBack() throws {
+        let schema = try JSONSchema(for: Contact.self)
+        let text = schema.description
+        #expect(text.contains(#""title":"Contact""#))
+        #expect(text.contains(#""title":"Priority""#))
+        let read = try #require(JSONSchema(document: schema.json))
+        #expect(read.title == "Contact")
+        #expect(read.description == text)
+    }
+
+    @Test func titlesNeverChangeIdentity() throws {
+        let titled = try JSONSchema(for: Contact.self)
+        let untitled = titled.untitled
+        #expect(untitled.title == nil)
+        #expect(titled == untitled)
+        #expect(titled.hashValue == untitled.hashValue)
+        #expect(titled.id == untitled.id)
+        #expect(JSONSchema.object([], title: "A") == .object([], title: "B"))
+        #expect(JSONSchema.string(cases: ["a"], title: "A").isSuperset(of: .string(cases: ["a"], title: "B")))
+    }
+}
+
+@Suite struct JSONSchemaReferenceTests {
+    struct Node: Codable {
+        var name: String
+        var children: [Node]
+        var parent: [String: Node]?
+    }
+
+    @Test func aReferenceIsWrittenAgainstAnAnchor() throws {
+        let schema = try JSONSchema(for: Node.self)
+        let text = schema.description
+        #expect(text.contains(#""$anchor":"Node""#))
+        #expect(text.contains(##""$ref":"#Node""##))
+        let read = try #require(JSONSchema(document: schema.json))
+        #expect(read == schema)
+        #expect(read.description == text)
+    }
+
+    @Test func containsFollowsReferences() throws {
+        let schema = try JSONSchema(for: Node.self)
+        #expect(schema.contains(["name": "a", "children": [["name": "b", "children": []]]]))
+        #expect(!schema.contains(["name": "a", "children": [["name": 1, "children": []]]]), "A child is checked as a Node.")
+        #expect(!JSONSchema.reference("Missing").contains(["name": "a"]))
+    }
+
+    @Test func compatibilityFollowsReferences() throws {
+        let schema = try JSONSchema(for: Node.self)
+        #expect(schema.isCompatible(with: schema))
+        let loose = JSONSchema.object([(key: "name", value: .string()), (key: "children", value: .array(.reference("Node")))], title: "Node")
+        #expect(loose.isSuperset(of: schema), "It ignores the optional parent.")
+        let strict = JSONSchema.object([(key: "name", value: .string(cases: ["a"])), (key: "children", value: .array(.reference("Node")))], title: "Node")
+        #expect(!strict.isSuperset(of: schema), "A child's name may be any string.")
+    }
+
+    @Test func anOptionalKeyHoldingItselfIsAReference() throws {
+        guard case .object(let properties, _) = try JSONSchema(for: Node.self),
+              let parent = properties.first(where: { $0.key == "parent" })?.value else {
+            Issue.record("Not an object"); return
+        }
+        #expect(parent == .optional(.dictionary(.reference("Node"))))
     }
 }
