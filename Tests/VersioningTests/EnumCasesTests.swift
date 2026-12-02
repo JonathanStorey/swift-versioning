@@ -96,7 +96,8 @@ private struct Shirt: Codable {
     }
 
     @Test func equalSchemasWriteEqualText() throws {
-        #expect(try JSONSchema(for: Size.self).description == JSONSchema(for: ReorderedSize.self).description)
+        // Their titles name the two types, which equality ignores.
+        #expect(try JSONSchema(for: Size.self).untitled.description == JSONSchema(for: ReorderedSize.self).untitled.description)
     }
 
     @Test(arguments: [
