@@ -137,7 +137,7 @@ struct JSONMergeTests {
 
     @Test func infersOptionalsAndNumbers() {
         let schema = JSONSchema(inferredFrom: [["count": 1, "note": nil], ["count": 2.5]])
-        #expect(schema == .object([(key: "count", value: .number), (key: "note", value: .optional(.null))]))
+        #expect(schema == .object([(key: "count", value: .number()), (key: "note", value: .optional(.null))]))
     }
 
     @Test func isAMergeStrategy() throws {

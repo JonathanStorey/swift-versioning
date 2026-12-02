@@ -63,6 +63,7 @@ extension JSONSchema.Format {
         case .uuid: UUID(uuidString: text) != nil
         case .uriReference: URL(string: text) != nil
         case .base64: Data(base64Encoded: text) != nil
+        case .date, .decimal: false
         }
     }
 }

@@ -14,7 +14,7 @@ private extension JSONSchema {
         switch value {
         case .null: .null
         case .bool: .boolean
-        case .number(let text): text.contains { ".eE".contains($0) } ? .number : .integer()
+        case .number(let text): text.contains { ".eE".contains($0) } ? .number() : .integer()
         case .string: .string()
         case .array(let elements): .array(JSONSchema(inferredFrom: elements))
         case .object(let pairs): .object(pairs.map { (key: $0.key, value: inferred(from: $0.value)) })
@@ -36,7 +36,7 @@ private extension JSONSchema {
         case (.integer, .integer), (.boolean, .boolean):
             self
         case (.integer, .number), (.number, .integer), (.number, .number):
-            .number
+            .number()
         case (.string, .string):
             .string()
         // An empty array infers `.null` elements, so it takes the other array's.

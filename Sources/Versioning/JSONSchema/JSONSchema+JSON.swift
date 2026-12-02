@@ -56,7 +56,9 @@ extension JSONSchema {
                       let maximum = Self.bound(json["maximum"])
                 else { return nil }
                 schema = .integer(cases: cases, minimum: minimum, maximum: maximum)
-            case "number": schema = .number
+            case "number":
+                guard let format = Self.numberFormat(from: json) else { return nil }
+                schema = .number(format: format)
             case "string":
                 guard let cases = Self.cases(from: json, \.stringValue), let format = Self.format(from: json) else { return nil }
                 schema = .string(cases: cases, format: format)
@@ -85,6 +87,7 @@ extension JSONSchema {
             case "array": ["type", "items", "uniqueItems"]
             case "object": ["type", "properties", "required", "additionalProperties"]
             case "integer": ["type", "enum", "minimum", "maximum"]
+            case "number": ["type", "format"]
             case "string": ["type", "enum", "format", "contentEncoding"]
             default: ["type"]
             }
@@ -115,7 +118,10 @@ extension JSONSchema {
             if let minimum { object.append((key: "minimum", value: .number(String(minimum)))) }
             if let maximum { object.append((key: "maximum", value: .number(String(maximum)))) }
             return .object(object)
-        case .number: return ["type": "number"]
+        case .number(let format):
+            var object: JSONRepresentation.Object = [(key: "type", value: "number")]
+            if let format { object.append((key: "format", value: .string(format.rawValue))) }
+            return .object(object)
         case .string(let cases, let format):
             var object = Self.scalar("string", cases: cases?.sorted().map(JSONRepresentation.string))
             switch format {
@@ -172,13 +178,21 @@ private extension JSONSchema {
         case (nil, nil):
             return .some(nil)
         case (.string(let name)?, nil):
-            guard let format = Format(rawValue: name), format != .base64 else { return nil }
+            guard let format = Format(rawValue: name), format != .base64, !format.isNumeric else { return nil }
             return .some(format)
         case (nil, .string("base64")?):
             return .some(.base64)
         default:
             return nil
         }
+    }
+
+    /// Reads an optional number `"format"`. Returns `.some(nil)` when there
+    /// is none, and `nil` when it is not a number format.
+    static func numberFormat(from json: JSONRepresentation) -> Format?? {
+        guard let value = json["format"] else { return .some(nil) }
+        guard case .string(let name) = value, let format = Format(rawValue: name), format.isNumeric else { return nil }
+        return .some(format)
     }
 
     /// Reads an optional `"enum"` list. Returns `.some(nil)` when there is no

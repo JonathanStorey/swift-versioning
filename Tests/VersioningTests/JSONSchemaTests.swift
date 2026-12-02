@@ -6,14 +6,14 @@ import Testing
         (key: "name", value: .string()),
         (key: "age", value: .integer()),
         (key: "nickname", value: .optional(.string())),
-        (key: "scores", value: .array(.number)),
+        (key: "scores", value: .array(.number())),
     ])
 
     @Test func scalarsWriteTheirType() {
         #expect(JSONSchema.null.body == ["type": "null"])
         #expect(JSONSchema.boolean.body == ["type": "boolean"])
         #expect(JSONSchema.integer().body == ["type": "integer"])
-        #expect(JSONSchema.number.body == ["type": "number"])
+        #expect(JSONSchema.number().body == ["type": "number"])
         #expect(JSONSchema.string().body == ["type": "string"])
     }
 
@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test(arguments: [
-        JSONSchema.null, .boolean, .integer(), .number, .string(),
+        JSONSchema.null, .boolean, .integer(), .number(), .string(),
         .array(.optional(.string())),
         .optional(.array(.integer())),
         .object([]),

@@ -219,7 +219,7 @@ private struct Trunk: Codable {
 
     @Test func singleValueWrappers() throws {
         #expect(try JSONSchema(for: UserID.self) == .string())
-        let coordinates: JSONSchema = .object([(key: "lat", value: .number), (key: "lon", value: .number)])
+        let coordinates: JSONSchema = .object([(key: "lat", value: .number()), (key: "lon", value: .number())])
         #expect(try JSONSchema(for: Location.self) == coordinates)
     }
 
@@ -230,7 +230,7 @@ private struct Trunk: Codable {
 
     @Test func optionalCollectionsAtTopLevel() throws {
         #expect(try JSONSchema(for: [Int]?.self) == .optional(.array(.integer())))
-        #expect(try JSONSchema(for: [Coordinates?].self) == .array(.optional(.object([(key: "lat", value: .number), (key: "lon", value: .number)]))))
+        #expect(try JSONSchema(for: [Coordinates?].self) == .array(.optional(.object([(key: "lat", value: .number()), (key: "lon", value: .number())]))))
     }
 
     @Test func rawValueEnumsWhosePlaceholderIsACase() throws {

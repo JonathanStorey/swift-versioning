@@ -38,10 +38,10 @@ private enum MoreColors: String, Codable, CaseIterable { case red, green, blue }
     }
 
     @Test func integersWidenToNumbers() {
-        #expect(JSONSchema.number.isSuperset(of: .integer()))
-        #expect(JSONSchema.number.isSuperset(of: .integer(cases: [1, 2])))
-        #expect(!JSONSchema.integer().isSuperset(of: .number))
-        #expect(!JSONSchema.number.isCompatible(with: .integer()))
+        #expect(JSONSchema.number().isSuperset(of: .integer()))
+        #expect(JSONSchema.number().isSuperset(of: .integer(cases: [1, 2])))
+        #expect(!JSONSchema.integer().isSuperset(of: .number()))
+        #expect(!JSONSchema.number().isCompatible(with: .integer()))
     }
 
     @Test func cases() {
@@ -57,7 +57,7 @@ private enum MoreColors: String, Codable, CaseIterable { case red, green, blue }
         #expect(JSONSchema.optional(.string()).isSuperset(of: .string()))
         #expect(JSONSchema.optional(.string()).isSuperset(of: .null))
         #expect(!JSONSchema.string().isSuperset(of: .optional(.string())))
-        #expect(JSONSchema.optional(.number).isSuperset(of: .optional(.integer())))
+        #expect(JSONSchema.optional(.number()).isSuperset(of: .optional(.integer())))
         #expect(JSONSchema.optional(.string()).isCompatible(with: .optional(.optional(.string()))))
         #expect(JSONSchema.null.isSuperset(of: .optional(.null)))
     }
@@ -65,7 +65,7 @@ private enum MoreColors: String, Codable, CaseIterable { case red, green, blue }
     @Test func arrays() {
         #expect(JSONSchema.array(.optional(.string())).isSuperset(of: .array(.string())))
         #expect(!JSONSchema.array(.string()).isSuperset(of: .array(.optional(.string()))))
-        #expect(JSONSchema.array(.number).isSuperset(of: .array(.integer())))
+        #expect(JSONSchema.array(.number()).isSuperset(of: .array(.integer())))
         #expect(!JSONSchema.array(.string()).isSuperset(of: .string()))
     }
 
@@ -85,7 +85,7 @@ private enum MoreColors: String, Codable, CaseIterable { case red, green, blue }
     }
 
     @Test func nestedObjects() {
-        let reader: JSONSchema = .object([(key: "child", value: .object([(key: "id", value: .number)]))])
+        let reader: JSONSchema = .object([(key: "child", value: .object([(key: "id", value: .number())]))])
         let writer: JSONSchema = .object([(key: "child", value: .object([(key: "id", value: .integer()), (key: "extra", value: .boolean)]))])
         #expect(reader.isSuperset(of: writer))
         #expect(!writer.isSuperset(of: reader))
@@ -101,7 +101,7 @@ private enum MoreColors: String, Codable, CaseIterable { case red, green, blue }
     }
 
     @Test(arguments: [
-        .null, .boolean, .number, .integer(), .integer(cases: [1]), .string(), .string(cases: ["a"]),
+        .null, .boolean, .number(), .integer(), .integer(cases: [1]), .string(), .string(cases: ["a"]),
         .array(.string()), .optional(.integer()), .object([(key: "a", value: .optional(.string()))]),
     ] as [JSONSchema])
     func everySchemaIsCompatibleWithItself(_ schema: JSONSchema) {
@@ -111,7 +111,7 @@ private enum MoreColors: String, Codable, CaseIterable { case red, green, blue }
     }
 
     @Test func subsetMirrorsSuperset() {
-        let schemas: [JSONSchema] = [.number, .integer(), .optional(.integer()), .string(cases: ["a"]), .string(), .null]
+        let schemas: [JSONSchema] = [.number(), .integer(), .optional(.integer()), .string(cases: ["a"]), .string(), .null]
         for lhs in schemas {
             for rhs in schemas {
                 #expect(lhs.isSubset(of: rhs) == rhs.isSuperset(of: lhs))

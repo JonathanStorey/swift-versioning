@@ -114,8 +114,8 @@ private struct Pair: Decodable {
         #expect(try JSONSchema(for: Bool.self) == .boolean)
         #expect(try JSONSchema(for: Int.self) == .integer())
         #expect(try JSONSchema(for: UInt8.self) == .integer(minimum: 0, maximum: 255))
-        #expect(try JSONSchema(for: Double.self) == .number)
-        #expect(try JSONSchema(for: Float.self) == .number)
+        #expect(try JSONSchema(for: Double.self) == .number())
+        #expect(try JSONSchema(for: Float.self) == .number())
         #expect(try JSONSchema(for: Int?.self) == .optional(.integer()))
         #expect(try JSONSchema(for: [String].self) == .array(.string()))
         #expect(try JSONSchema(for: [Int?].self) == .array(.optional(.integer())))
@@ -127,7 +127,7 @@ private struct Pair: Decodable {
             (key: "name", value: .string()),
             (key: "age", value: .integer()),
             (key: "nickname", value: .optional(.string())),
-            (key: "scores", value: .array(.number)),
+            (key: "scores", value: .array(.number())),
         ])
         #expect(try JSONSchema(for: Person.self) == expected)
     }
@@ -172,10 +172,10 @@ private struct Pair: Decodable {
 
     @Test func foundationTypesMatchJSONEncoderDefaults() throws {
         let expected: JSONSchema = .object([
-            (key: "created", value: .number),
+            (key: "created", value: .number(format: .date)),
             (key: "link", value: .string(format: .uriReference)),
             (key: "payload", value: .string(format: .base64)),
-            (key: "amount", value: .number),
+            (key: "amount", value: .number(format: .decimal)),
             (key: "id", value: .string(format: .uuid)),
         ])
         #expect(try JSONSchema(for: Stamped.self) == expected)
