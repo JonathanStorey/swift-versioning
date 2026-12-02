@@ -115,7 +115,7 @@ private struct Pair: Decodable {
         #expect(try JSONSchema(for: Int.self) == .integer())
         #expect(try JSONSchema(for: UInt8.self) == .integer(minimum: 0, maximum: 255))
         #expect(try JSONSchema(for: Double.self) == .number())
-        #expect(try JSONSchema(for: Float.self) == .number())
+        #expect(try JSONSchema(for: Float.self) == .number(format: .float))
         #expect(try JSONSchema(for: Int?.self) == .optional(.integer()))
         #expect(try JSONSchema(for: [String].self) == .array(.string()))
         #expect(try JSONSchema(for: [Int?].self) == .array(.optional(.integer())))

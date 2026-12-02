@@ -14,7 +14,7 @@ extension JSONSchema {
     /// `.convertToSnakeCase` or `.iso8601` are not reflected. Declare wire
     /// names with `CodingKeys` instead, which the schema respects.
     ///
-    /// - `Date` and `Decimal` record `.number`, and `URL`, `Data` and `UUID`
+    /// - `Date`, `Decimal` and `Float` record `.number`, and `URL`, `Data` and `UUID`
     ///   record `.string`, each with a ``Format``, matching `JSONEncoder`'s
     ///   default strategies.
     /// - A fixed-width integer narrower than 64 bits records its bounds, and
@@ -484,7 +484,7 @@ private struct KeyedRecorder<Key: CodingKey>: KeyedDecodingContainerProtocol {
     func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool { try recorder.child(for: key).scalar(.boolean, false) }
     func decode(_ type: String.Type, forKey key: Key) throws -> String { try recorder.child(for: key).scalar(.string(), "") }
     func decode(_ type: Double.Type, forKey key: Key) throws -> Double { try recorder.child(for: key).scalar(.number(), 0) }
-    func decode(_ type: Float.Type, forKey key: Key) throws -> Float { try recorder.child(for: key).scalar(.number(), 0) }
+    func decode(_ type: Float.Type, forKey key: Key) throws -> Float { try recorder.child(for: key).scalar(.number(format: .float), 0) }
     func decode(_ type: Int.Type, forKey key: Key) throws -> Int { try recorder.child(for: key).scalar(.integer(for: type), 0) }
     func decode(_ type: Int8.Type, forKey key: Key) throws -> Int8 { try recorder.child(for: key).scalar(.integer(for: type), 0) }
     func decode(_ type: Int16.Type, forKey key: Key) throws -> Int16 { try recorder.child(for: key).scalar(.integer(for: type), 0) }
@@ -543,7 +543,7 @@ private struct UnkeyedRecorder: UnkeyedDecodingContainer {
     mutating func decode(_ type: Bool.Type) throws -> Bool { try nextElement().scalar(.boolean, false) }
     mutating func decode(_ type: String.Type) throws -> String { try nextElement().scalar(.string(), "") }
     mutating func decode(_ type: Double.Type) throws -> Double { try nextElement().scalar(.number(), 0) }
-    mutating func decode(_ type: Float.Type) throws -> Float { try nextElement().scalar(.number(), 0) }
+    mutating func decode(_ type: Float.Type) throws -> Float { try nextElement().scalar(.number(format: .float), 0) }
     mutating func decode(_ type: Int.Type) throws -> Int { try nextElement().scalar(.integer(for: type), 0) }
     mutating func decode(_ type: Int8.Type) throws -> Int8 { try nextElement().scalar(.integer(for: type), 0) }
     mutating func decode(_ type: Int16.Type) throws -> Int16 { try nextElement().scalar(.integer(for: type), 0) }
@@ -587,7 +587,7 @@ private struct SingleValueRecorder: SingleValueDecodingContainer {
     func decode(_ type: Bool.Type) throws -> Bool { try recorder.scalar(.boolean, false) }
     func decode(_ type: String.Type) throws -> String { try recorder.scalar(.string(), "") }
     func decode(_ type: Double.Type) throws -> Double { try recorder.scalar(.number(), 0) }
-    func decode(_ type: Float.Type) throws -> Float { try recorder.scalar(.number(), 0) }
+    func decode(_ type: Float.Type) throws -> Float { try recorder.scalar(.number(format: .float), 0) }
     func decode(_ type: Int.Type) throws -> Int { try recorder.scalar(.integer(for: type), 0) }
     func decode(_ type: Int8.Type) throws -> Int8 { try recorder.scalar(.integer(for: type), 0) }
     func decode(_ type: Int16.Type) throws -> Int16 { try recorder.scalar(.integer(for: type), 0) }

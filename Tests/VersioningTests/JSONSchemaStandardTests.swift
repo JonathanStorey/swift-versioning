@@ -116,7 +116,7 @@ private func json(_ value: some Encodable) throws -> JSONRepresentation {
 
 /// Schemas that cover every case and keyword.
 private let corpus: [JSONSchema] = [
-    .null, .boolean, .number(), .number(format: .date), .number(format: .decimal), .integer(), .integer(cases: [3, 1]), .integer(minimum: 0), .integer(minimum: -128, maximum: 127),
+    .null, .boolean, .number(), .number(format: .date), .number(format: .decimal), .number(format: .float), .integer(), .integer(cases: [3, 1]), .integer(minimum: 0), .integer(minimum: -128, maximum: 127),
     .string(), .string(cases: ["b", "a"]), .string(format: .uuid), .string(format: .uriReference), .string(format: .base64),
     .array(.string()), .set(.integer()), .dictionary(.optional(.number())), .optional(.set(.string(format: .uuid))),
     .object([(key: "a", value: .string()), (key: "b", value: .optional(.dictionary(.array(.boolean))))]),
@@ -194,6 +194,7 @@ private let corpus: [JSONSchema] = [
         #expect(JSONSchema.number().description == #"{"type":"number"}"#)
         #expect(JSONSchema.number(format: .date).description == #"{"type":"number","format":"seconds-since-2001"}"#)
         #expect(JSONSchema.number(format: .decimal).description == #"{"type":"number","format":"decimal"}"#)
+        #expect(JSONSchema.number(format: .float).description == #"{"type":"number","format":"float"}"#)
         #expect(JSONSchema.set(.string()).description == #"{"type":"array","items":{"type":"string"},"uniqueItems":true}"#)
         #expect(JSONSchema.dictionary(.integer()).description == #"{"type":"object","additionalProperties":{"type":"integer"}}"#)
     }
