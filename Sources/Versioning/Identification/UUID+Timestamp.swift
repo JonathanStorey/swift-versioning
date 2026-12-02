@@ -50,40 +50,62 @@ extension UUID {
 
 // MARK: - Generator
 
-/// Remembers the latest timestamp so that UUIDs keep their creation order.
+/// Remembers recent timestamps so that UUIDs keep their creation order.
 ///
-/// A date at or after the latest input but not after the latest stored timestamp is a tie:
-/// it is stored as the latest stored date advanced by one step of `Date`'s precision. A date
-/// before the latest input (a clock step backward, or an earlier explicit date) is stored
-/// exactly, sorts by its true time, and leaves the latest timestamp as it was, so a later
-/// date still advances past every UUID made before it.
+/// A date at or after a remembered input but not after the timestamp stored for it is a tie:
+/// it is stored as that stored date advanced by one step of `Date`'s precision. Two runs are
+/// remembered: the latest timestamp ever stored, and the most recent call.
+///
+/// A date before the latest input (a clock step backward, or an earlier explicit date) is
+/// stored at its true time, and repeats of it advance from one another. The latest run is
+/// kept, so a later date, or an earlier run that catches up, still advances past every UUID
+/// made before it.
 final class TimestampGenerator: Sendable {
     static let shared = TimestampGenerator()
 
-    private struct Last: Sendable {
+    private struct Run: Sendable {
         /// The timestamp of the date that was passed in.
         var input: UInt64
         /// The date that was stored, which is later than the input after a tie.
         var stored: Double
         var timestamp: UInt64
+
+        /// Whether `timestamp` falls inside this run, from its input through its stored timestamp.
+        func contains(_ timestamp: UInt64) -> Bool {
+            timestamp >= input && timestamp <= self.timestamp
+        }
+
+        /// The date and timestamp one step past this run's stored date.
+        func advanced() throws(UUID.TimestampError) -> (stored: Double, timestamp: UInt64) {
+            // One step is the spacing of `Double` values, but never finer than one tick.
+            let stored = stored + max(stored.ulp, 0x1p-23)
+            return (stored, try UUID.timestampField(for: Date(timeIntervalSinceReferenceDate: stored)))
+        }
     }
 
-    private let last = Mutex<Last?>(nil)
+    private struct Runs: Sendable {
+        var latest: Run?
+        var recent: Run?
+    }
+
+    private let runs = Mutex(Runs())
 
     func next(_ date: Date = .now) throws(UUID.TimestampError) -> UUID {
         let input = try UUID.timestampField(for: date)
-        let timestamp = try last.withLock { (last) throws(UUID.TimestampError) -> UInt64 in
-            var stored = date.timeIntervalSinceReferenceDate
-            var timestamp = input
-            if let previous = last, input >= previous.input, input <= previous.timestamp {
-                // One step is the spacing of `Double` values, but never finer than one tick.
-                stored = previous.stored + max(previous.stored.ulp, 0x1p-23)
-                timestamp = try UUID.timestampField(for: Date(timeIntervalSinceReferenceDate: stored))
+        let timestamp = try runs.withLock { (runs) throws(UUID.TimestampError) -> UInt64 in
+            var next = (stored: date.timeIntervalSinceReferenceDate, timestamp: input)
+            if let recent = runs.recent, recent.contains(next.timestamp) {
+                next = try recent.advanced()
             }
-            if last.map({ timestamp > $0.timestamp }) ?? true {
-                last = Last(input: input, stored: stored, timestamp: timestamp)
+            if let latest = runs.latest, latest.contains(next.timestamp) {
+                next = try latest.advanced()
             }
-            return timestamp
+            let run = Run(input: input, stored: next.stored, timestamp: next.timestamp)
+            runs.recent = run
+            if runs.latest.map({ run.timestamp > $0.timestamp }) ?? true {
+                runs.latest = run
+            }
+            return run.timestamp
         }
         return UUID(timestamp: timestamp)
     }
