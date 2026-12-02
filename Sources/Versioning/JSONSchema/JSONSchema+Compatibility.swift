@@ -44,7 +44,7 @@ extension JSONSchema {
         case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)),
              let (.set(items), .set(otherItems)), let (.dictionary(items), .dictionary(otherItems)):
             items.isSuperset(of: otherItems)
-        case let (.object(properties), .object(otherProperties)):
+        case let (.object(properties, _), .object(otherProperties, _)):
             properties.allSatisfy { property in
                 guard let written = otherProperties.first(where: { $0.key == property.key }) else {
                     return property.value.isOptional
