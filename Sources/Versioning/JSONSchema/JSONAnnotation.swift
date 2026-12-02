@@ -4,7 +4,7 @@
 /// ```swift
 /// @propertyWrapper
 /// struct Deprecated<Value: Codable>: Codable, JSONAnnotatable {
-///     static var annotation: JSONAnnotation { .deprecated }
+///     static var annotations: Set<JSONAnnotation> { [.deprecated] }
 ///     var wrappedValue: Value
 /// }
 /// ```
@@ -12,15 +12,13 @@
 /// Wrappers stack, so `@Deprecated @ReadOnly var name: String` records both.
 public protocol JSONAnnotatable {
     /// The annotations every value of this type adds to its schema.
-    static var annotation: JSONAnnotation { get }
+    static var annotations: Set<JSONAnnotation> { get }
 }
 
 /// A JSON Schema 2020-12 annotation: a keyword that describes a value
 /// without constraining it, so a validator accepts the same values with or
 /// without it.
-///
-/// An array literal combines several, as in `[.deprecated, .readOnly]`.
-public enum JSONAnnotation: Hashable, Sendable, ExpressibleByArrayLiteral {
+public enum JSONAnnotation: Hashable, Sendable {
     /// Written as `"description": "<text>"`.
     case description(String)
     /// Written as `"$comment": "<text>"`, a note for people reading the schema.
@@ -35,22 +33,10 @@ public enum JSONAnnotation: Hashable, Sendable, ExpressibleByArrayLiteral {
     /// `"x-<name>": true` without a value. JSON Schema treats an unknown
     /// keyword as an annotation, and the `x-` prefix marks it as one.
     case keyword(String, value: String? = nil)
-    /// Each of `annotations`.
-    case combined([JSONAnnotation])
-
-    public init(arrayLiteral annotations: JSONAnnotation...) {
-        self = .combined(annotations)
-    }
 }
 
 extension JSONAnnotation {
-    /// The single annotations this one holds, with `combined` taken apart.
-    var elements: [JSONAnnotation] {
-        if case .combined(let annotations) = self { annotations.flatMap(\.elements) } else { [self] }
-    }
-
-    /// The keyword and value this annotation is written as. Only meaningful
-    /// for a single annotation.
+    /// The keyword and value this annotation is written as.
     var pair: (key: String, value: JSONRepresentation) {
         switch self {
         case .description(let text): (key: "description", value: .string(text))
@@ -59,7 +45,6 @@ extension JSONAnnotation {
         case .readOnly: (key: "readOnly", value: true)
         case .writeOnly: (key: "writeOnly", value: true)
         case .keyword(let name, let value): (key: "x-" + name, value: value.map(JSONRepresentation.string) ?? true)
-        case .combined: (key: "", value: .null)
         }
     }
 
@@ -80,11 +65,11 @@ extension JSONAnnotation {
 }
 
 extension Set<JSONAnnotation> {
-    /// Adds the single annotations in `annotation`, and returns the keyword of
-    /// the first one that conflicts with one already here, the same keyword
-    /// with another value, or `nil` when none does.
-    mutating func insert(checking annotation: JSONAnnotation) -> String? {
-        for element in annotation.elements {
+    /// Adds `annotations`, and returns the keyword of the first one that
+    /// conflicts with one already here, the same keyword with another value,
+    /// or `nil` when none does.
+    mutating func formUnion(checking annotations: Set<JSONAnnotation>) -> String? {
+        for element in annotations.sorted(by: { $0.pair.key < $1.pair.key }) {
             if contains(where: { $0.pair.key == element.pair.key && $0 != element }) { return element.pair.key }
             insert(element)
         }

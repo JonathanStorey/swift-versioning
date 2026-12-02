@@ -5,7 +5,7 @@ import Testing
 // Wrappers that add their annotation to the schema and leave the JSON as it is.
 
 @propertyWrapper private struct Deprecated<Value: Codable>: Codable, JSONAnnotatable {
-    static var annotation: JSONAnnotation { .deprecated }
+    static var annotations: Set<JSONAnnotation> { [.deprecated] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
@@ -17,7 +17,7 @@ import Testing
 }
 
 @propertyWrapper private struct Documented<Value: Codable>: Codable, JSONAnnotatable {
-    static var annotation: JSONAnnotation { [.description("A name."), .keyword("indexed")] }
+    static var annotations: Set<JSONAnnotation> { [.description("A name."), .keyword("indexed")] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
@@ -29,7 +29,7 @@ import Testing
 }
 
 @propertyWrapper private struct Redocumented<Value: Codable>: Codable, JSONAnnotatable {
-    static var annotation: JSONAnnotation { .description("Another name.") }
+    static var annotations: Set<JSONAnnotation> { [.description("Another name.")] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
@@ -45,6 +45,22 @@ private struct Profile: Codable {
     @Documented @Deprecated var name: String
     @Deprecated var note: String?
     var age: Int
+}
+
+@propertyWrapper private struct Twice<Value: Codable>: Codable, JSONAnnotatable {
+    static var annotations: Set<JSONAnnotation> { [.description("One."), .description("Two.")] }
+    var wrappedValue: Value
+
+    init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+    init(from decoder: any Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(Value.self) }
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
+
+private struct SelfClash: Codable {
+    @Twice var name: String
 }
 
 private struct Clash: Codable {
@@ -99,13 +115,8 @@ private struct Clash: Codable {
         #expect(!annotated.contains(["nickname": "a", "name": 2, "age": 1]))
     }
 
-    @Test func anArrayLiteralCombinesAnnotations() {
-        let combined: JSONAnnotation = [.deprecated, .readOnly]
-        #expect(combined == .combined([.deprecated, .readOnly]))
-        #expect(combined.elements == [.deprecated, .readOnly])
-    }
-
     @Test func twoValuesForOneKeywordThrow() {
         #expect(throws: DecodingError.self) { try JSONSchema(for: Clash.self) }
+        #expect(throws: DecodingError.self, "One wrapper can conflict with itself.") { try JSONSchema(for: SelfClash.self) }
     }
 }

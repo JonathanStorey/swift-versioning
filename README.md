@@ -111,12 +111,12 @@ the schema without changing what it accepts. Equality, compatibility and `id`
 ignore it, so renaming a type keeps its schema the same.
 
 A type that conforms to `JSONAnnotatable`, usually a property wrapper, adds
-its `JSONAnnotation` to the schema of every value it wraps:
+its `JSONAnnotation`s to the schema of every value it wraps:
 
 ```swift
 @propertyWrapper
 struct Deprecated<Value: Codable>: Codable, JSONAnnotatable {
-    static var annotation: JSONAnnotation { [.deprecated, .description("Use title instead.")] }
+    static var annotations: Set<JSONAnnotation> { [.deprecated, .description("Use title instead.")] }
     var wrappedValue: Value
     // init(from:) and encode(to:) use a single-value container, so the JSON is unchanged.
 }

@@ -225,7 +225,7 @@ extension SchemaRecorder {
         if let mergeable = type as? any (Mergeable & Codable).Type {
             context.mergeables[self.path] = mergeable
         }
-        if let annotatable = type as? any JSONAnnotatable.Type, let keyword = annotations.insert(checking: annotatable.annotation) {
+        if let annotatable = type as? any JSONAnnotatable.Type, let keyword = annotations.formUnion(checking: annotatable.annotations) {
             throw unsupported("\(T.self) gives \(keyword) a different value than another annotation here.")
         }
         if context.recordsIdentifiers, let identifiable = type as? any (Identifiable & Decodable).Type,

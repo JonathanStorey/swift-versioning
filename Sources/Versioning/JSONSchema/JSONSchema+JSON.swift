@@ -145,7 +145,7 @@ extension JSONSchema {
         // schemas write equal JSON.
         if case .annotated(let schema, let annotations) = self {
             guard case .object(let object) = schema.body else { return schema.body }
-            let keywords = Set(annotations.flatMap(\.elements)).map(\.pair).sorted { $0.key < $1.key }
+            let keywords = annotations.map(\.pair).sorted { $0.key < $1.key }
             assert(Set(keywords.map(\.key)).count == keywords.count, "JSONSchema.annotated has two values for one keyword")
             return .object(object + keywords)
         }
