@@ -45,7 +45,7 @@ private struct DifferenceRecorder {
         var schema = schema?.flattened
         if case .optional(let wrapped)? = schema, old != .null, new != .null { schema = wrapped }
         switch (old, new, schema) {
-        case let (.object(old), .object(new), .object(properties)?):
+        case let (.object(old), .object(new), .object(properties, _)?):
             compareDeclared(old, new, properties, oldPath: oldPath, newPath: newPath)
         case let (.object(old), .object(new), _):
             let values: JSONSchema? = if case .dictionary(let valueSchema)? = schema { valueSchema } else { nil }

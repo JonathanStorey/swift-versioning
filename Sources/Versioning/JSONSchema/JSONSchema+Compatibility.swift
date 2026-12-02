@@ -29,7 +29,7 @@ extension JSONSchema {
             wrapped.isSuperset(of: other)
         case (.null, .null), (.boolean, .boolean), (.number, .number), (.number, .integer):
             true
-        case let (.integer(cases, minimum, maximum), .integer(otherCases, otherMinimum, otherMaximum)):
+        case let (.integer(cases, minimum, maximum, _), .integer(otherCases, otherMinimum, otherMaximum, _)):
             if let otherCases {
                 otherCases
                     .filter { Self.integer($0, isAtLeast: otherMinimum, atMost: otherMaximum) }
@@ -39,7 +39,7 @@ extension JSONSchema {
                     && (otherMinimum ?? .min) >= (minimum ?? .min)
                     && (otherMaximum ?? .max) <= (maximum ?? .max)
             }
-        case let (.string(cases, format), .string(otherCases, otherFormat)):
+        case let (.string(cases, format, _), .string(otherCases, otherFormat, _)):
             (format == nil || format == otherFormat) && Self.cases(cases, include: otherCases)
         case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)),
              let (.set(items), .set(otherItems)), let (.dictionary(items), .dictionary(otherItems)):

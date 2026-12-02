@@ -203,7 +203,7 @@ private let corpus: [JSONSchema] = [
 
     @Test func recordsFormatsBoundsSetsAndDictionaries() throws {
         let schema = try JSONSchema(for: Sample.self)
-        guard case .object(let properties) = schema else { Issue.record("Not an object"); return }
+        guard case .object(let properties, _) = schema else { Issue.record("Not an object"); return }
         let fields = Dictionary(uniqueKeysWithValues: properties.map { ($0.key, $0.value) })
         #expect(fields["id"] == .string(format: .uuid))
         #expect(fields["link"] == .string(format: .uriReference))

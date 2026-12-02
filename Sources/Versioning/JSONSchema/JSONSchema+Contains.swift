@@ -28,14 +28,14 @@ extension JSONSchema {
             wrapped.contains(value)
         case (.number, .number):
             value.doubleValue != nil
-        case let (.integer(cases, minimum, maximum), .number):
+        case let (.integer(cases, minimum, maximum, _), .number):
             if let integer = value.int64Value ?? value.doubleValue.flatMap(Int64.init(exactly:)) {
                 (cases?.contains(integer) ?? true) && Self.integer(integer, isAtLeast: minimum, atMost: maximum)
             } else {
                 // Above `Int64.max`, so only an unbounded integer holds it.
                 cases == nil && maximum == nil && (value.uint64Value ?? value.doubleValue.flatMap(UInt64.init(exactly:))) != nil
             }
-        case let (.string(cases, format), .string(text)):
+        case let (.string(cases, format, _), .string(text)):
             (cases?.contains(text) ?? true) && (format?.accepts(text) ?? true)
         case let (.array(items), .array(elements)):
             elements.allSatisfy(items.contains)
@@ -45,7 +45,7 @@ extension JSONSchema {
             }
         case let (.dictionary(values), .object(pairs)):
             pairs.allSatisfy { values.contains($0.value) }
-        case let (.object(properties), .object):
+        case let (.object(properties, _), .object):
             properties.allSatisfy { property in
                 guard let written = value[property.key] else { return property.value.isOptional }
                 return property.value.contains(written)

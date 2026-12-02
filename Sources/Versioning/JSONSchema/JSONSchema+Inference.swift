@@ -44,7 +44,7 @@ private extension JSONSchema {
             .array(element)
         case (.array(let mine), .array(let yours)):
             .array(mine.unified(with: yours))
-        case (.object(let mine), .object(let yours)):
+        case (.object(let mine, _), .object(let yours, _)):
             .object(Self.unified(mine, yours))
         default:
             self

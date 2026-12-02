@@ -160,6 +160,8 @@ private final class SchemaRecorder: Decoder {
     /// Keys checked with `contains(_:)`. A type that checks for a key before
     /// decoding it treats the key as optional.
     var checkedKeys: Set<String> = []
+    /// The name of the type recorded as an object here.
+    var title: String?
 
     init(codingPath: [any CodingKey], context: Context) {
         self.codingPath = codingPath
@@ -207,6 +209,8 @@ extension SchemaRecorder {
             value = try construct(type)
         }
         recordCases(of: type)
+        // The innermost type names an object first, so an `Optional` around it keeps its name.
+        if case .object = kind, title == nil { title = String(describing: type) }
         if let mergeable = type as? any (Mergeable & Codable).Type {
             context.mergeables[self.path] = mergeable
         }
@@ -252,15 +256,15 @@ extension SchemaRecorder {
     func recordCases<T>(of type: T.Type) {
         guard case .scalar(let schema) = kind, let rawValues = rawValues(of: type) else { return }
         switch schema {
-        case .string(nil, nil):
+        case .string(nil, nil, _):
             let strings = rawValues.compactMap { $0 as? String }
             if strings.count == rawValues.count {
-                kind = .scalar(.string(cases: Set(strings)))
+                kind = .scalar(.string(cases: Set(strings), title: String(describing: type)))
             }
-        case .integer(nil, _, _):
+        case .integer(nil, _, _, _):
             let integers = rawValues.compactMap { ($0 as? any BinaryInteger).flatMap { Int64(exactly: $0) } }
             if integers.count == rawValues.count {
-                kind = .scalar(.integer(cases: Set(integers)))
+                kind = .scalar(.integer(cases: Set(integers), title: String(describing: type)))
             }
         default:
             break
@@ -367,7 +371,7 @@ extension SchemaRecorder {
                 let schema = try property.recorder.schema()
                 let isChecked = checkedKeys.contains(property.key) && !schema.isOptional
                 return (key: property.key, value: isChecked ? .optional(schema) : schema)
-            })
+            }, title: title)
         case .array(let element):
             guard let element else { throw unsupported("No array element was decoded.") }
             base = isUnique ? .set(try element.schema()) : .array(try element.schema())

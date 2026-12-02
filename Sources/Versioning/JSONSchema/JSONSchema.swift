@@ -5,6 +5,11 @@
 /// `integer` and `number` are separate, `set` and `dictionary` have cases of
 /// their own, and there is no `required` list. Every property is required
 /// unless its schema is ``optional(_:)``.
+///
+/// `title` names the Swift type a schema was recorded from, such as `Note`
+/// for a struct or `Priority` for a raw-value enum. It is an annotation
+/// only: it never changes equality, hashing, compatibility or `id`, so
+/// renaming a type keeps its schema the same.
 public indirect enum JSONSchema: Sendable {
     public typealias Properties = [(key: String, value: JSONSchema)]
 
@@ -13,20 +18,20 @@ public indirect enum JSONSchema: Sendable {
     /// A whole number. `cases` lists the raw values of an `Int` raw-value enum,
     /// the only values permitted, and `nil` permits any integer. `minimum`
     /// and `maximum` are inclusive bounds, such as `0...255` for `UInt8`.
-    case integer(cases: Set<Int64>? = nil, minimum: Int64? = nil, maximum: Int64? = nil)
+    case integer(cases: Set<Int64>? = nil, minimum: Int64? = nil, maximum: Int64? = nil, title: String? = nil)
     /// A number. `format` says what the number holds, such as a `Date` or a
     /// `Float`, and `nil` means a plain `Double`.
     case number(format: Format? = nil)
     /// A string. `cases` lists the raw values of a `String` raw-value enum,
     /// the only values permitted, and `nil` permits any string. `format`
     /// says what the text holds, such as a `UUID`.
-    case string(cases: Set<String>? = nil, format: Format? = nil)
+    case string(cases: Set<String>? = nil, format: Format? = nil, title: String? = nil)
     case array(JSONSchema)
     /// An array whose elements are all different, as `Set` writes.
     case set(JSONSchema)
     /// An object. Property names must be unique, and writing ``json`` checks
     /// this in debug builds.
-    case object(Properties)
+    case object(Properties, title: String? = nil)
     /// An object with any keys and values of one schema, as a `Dictionary`
     /// keyed by `String` writes.
     case dictionary(JSONSchema)
@@ -78,6 +83,28 @@ extension JSONSchema {
     var flattened: JSONSchema {
         if case .optional(.optional(let inner)) = self { JSONSchema.optional(inner).flattened } else { self }
     }
+
+    /// The name of the Swift type this schema was recorded from, or `nil`.
+    public var title: String? {
+        switch self {
+        case .integer(_, _, _, let title), .string(_, _, let title), .object(_, let title): title
+        default: nil
+        }
+    }
+
+    /// The schema without any title, at every depth.
+    var untitled: JSONSchema {
+        switch self {
+        case let .integer(cases, minimum, maximum, _): .integer(cases: cases, minimum: minimum, maximum: maximum)
+        case let .string(cases, format, _): .string(cases: cases, format: format)
+        case let .object(properties, _): .object(properties.map { (key: $0.key, value: $0.value.untitled) })
+        case .array(let items): .array(items.untitled)
+        case .set(let items): .set(items.untitled)
+        case .dictionary(let values): .dictionary(values.untitled)
+        case .optional(let wrapped): .optional(wrapped.untitled)
+        case .null, .boolean, .number: self
+        }
+    }
 }
 
 // Tuples cannot conform to protocols, so `Equatable` and `Hashable` are
@@ -88,10 +115,10 @@ extension JSONSchema: Hashable {
         switch (lhs.flattened, rhs.flattened) {
         case (.null, .null), (.boolean, .boolean): true
         case let (.number(l), .number(r)): l == r
-        case let (.integer(l, lMin, lMax), .integer(r, rMin, rMax)): (l, lMin, lMax) == (r, rMin, rMax)
-        case let (.string(l, lFormat), .string(r, rFormat)): l == r && lFormat == rFormat
+        case let (.integer(l, lMin, lMax, _), .integer(r, rMin, rMax, _)): (l, lMin, lMax) == (r, rMin, rMax)
+        case let (.string(l, lFormat, _), .string(r, rFormat, _)): l == r && lFormat == rFormat
         case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.dictionary(l), .dictionary(r)), let (.optional(l), .optional(r)): l == r
-        case let (.object(l), .object(r)): l.hasSamePairs(as: r)
+        case let (.object(l, _), .object(r, _)): l.hasSamePairs(as: r)
         default: false
         }
     }
@@ -100,7 +127,7 @@ extension JSONSchema: Hashable {
         switch flattened {
         case .null: hasher.combine(0)
         case .boolean: hasher.combine(1)
-        case .integer(let cases, let minimum, let maximum):
+        case .integer(let cases, let minimum, let maximum, _):
             hasher.combine(2)
             hasher.combine(cases)
             hasher.combine(minimum)
@@ -108,14 +135,14 @@ extension JSONSchema: Hashable {
         case .number(let format):
             hasher.combine(3)
             hasher.combine(format)
-        case .string(let cases, let format):
+        case .string(let cases, let format, _):
             hasher.combine(4)
             hasher.combine(cases)
             hasher.combine(format)
         case .array(let items):
             hasher.combine(5)
             hasher.combine(items)
-        case .object(let properties):
+        case .object(let properties, _):
             hasher.combine(6)
             properties.hashPairsIgnoringOrder(into: &hasher)
         case .optional(let wrapped):

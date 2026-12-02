@@ -5,12 +5,12 @@ import Foundation
 ///
 /// The id is a 128-bit MurmurHash3 (x64, seed 0) of the schema's JSON text
 /// with every object's keys sorted. Sorting makes property order irrelevant,
-/// matching `==`. The id is not an RFC 9562 UUID and carries no version bits.
+/// matching `==`. Titles are left out, as `==` ignores them. The id is not an RFC 9562 UUID and carries no version bits.
 extension JSONSchema: Identifiable {
     /// Computed on every access by writing and hashing the whole schema.
     /// Store it when you need it repeatedly, such as in a SwiftUI `ForEach`.
     public var id: UUID {
-        UUID(stableHashOf: body.canonicalized().description)
+        UUID(stableHashOf: untitled.body.canonicalized().description)
     }
 }
 

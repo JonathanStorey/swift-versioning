@@ -105,6 +105,11 @@ JSON's shape:
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
 | `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
 
+A struct, class or raw-value enum also records its Swift name as a `title`,
+such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
+the schema without changing what it accepts. Equality, compatibility and `id`
+ignore it, so renaming a type keeps its schema the same.
+
 `seconds-since-2001`, `decimal` and `float` are custom formats, which 2020-12
 allows. A validator that does not know them accepts any number, and a `Date`,
 `Decimal` or `Float` property decodes any number, so they never change
