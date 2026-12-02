@@ -41,7 +41,11 @@ extension JSONSchema {
         let schema: JSONSchema
         let allowedKeys: Set<String>
 
-        if case .array(let options)? = json["anyOf"] {
+        if case .string(let target)? = json["$ref"] {
+            guard target.hasPrefix("#"), target.count > 1 else { return nil }
+            schema = .reference(String(target.dropFirst()))
+            allowedKeys = ["$ref"]
+        } else if case .array(let options)? = json["anyOf"] {
             guard options.count == 2, options[1] == Self.null.body, let wrapped = JSONSchema(json: options[0]) else { return nil }
             schema = .optional(wrapped)
             allowedKeys = ["anyOf"]
@@ -91,7 +95,7 @@ extension JSONSchema {
             }
             allowedKeys = switch type {
             case "array": ["type", "items", "uniqueItems"]
-            case "object": ["type", "title", "properties", "required", "additionalProperties"]
+            case "object": ["type", "title", "$anchor", "properties", "required", "additionalProperties"]
             case "integer": ["type", "title", "enum", "minimum", "maximum"]
             case "number": ["type", "format"]
             case "string": ["type", "title", "enum", "format", "contentEncoding"]
@@ -140,12 +144,18 @@ extension JSONSchema {
         case .set(let items): return ["type": "array", "items": items.body, "uniqueItems": true]
         case .dictionary(let values): return ["type": "object", "additionalProperties": values.body]
         case .optional(let wrapped): return ["anyOf": [wrapped.body, Self.null.body]]
+        case .reference(let anchor): return ["$ref": .string("#" + anchor)]
         case .object(let properties, let title):
             assert(Set(properties.map(\.key)).count == properties.count, "JSONSchema.object has duplicate property names")
             // `required` is a set in JSON Schema. Sorting it means equal
             // schemas, whatever their property order, write equal JSON.
             var object: JSONRepresentation.Object = [(key: "type", value: "object")]
-            if let title { object.append((key: "title", value: .string(title))) }
+            if let title {
+                object.append((key: "title", value: .string(title)))
+                if properties.contains(where: { $0.value.references(Self.anchor(title)) }) {
+                    object.append((key: "$anchor", value: .string(Self.anchor(title))))
+                }
+            }
             object += [
                 (key: "properties", value: .object(properties.map { (key: $0.key, value: $0.value.propertySchema.body) })),
             ]

@@ -110,6 +110,13 @@ such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
 the schema without changing what it accepts. Equality, compatibility and `id`
 ignore it, so renaming a type keeps its schema the same.
 
+A type that holds itself through an `Optional`, `Array`, `Set` or
+`Dictionary`, such as a tree node's children, records a reference to itself
+there. The enclosing object declares `"$anchor": "Node"` and the recursive
+spot writes `"$ref": "#Node"`, both 2020-12 keywords, so the schema stays
+finite. `contains` and compatibility follow references. Merging and
+differences treat a referenced value as one without a schema.
+
 `seconds-since-2001`, `decimal` and `float` are custom formats, which 2020-12
 allows. A validator that does not know them accepts any number, and a `Date`,
 `Decimal` or `Float` property decodes any number, so they never change

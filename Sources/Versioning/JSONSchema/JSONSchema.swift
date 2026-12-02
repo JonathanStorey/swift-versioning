@@ -39,6 +39,10 @@ public indirect enum JSONSchema: Sendable {
     /// Nested optionals mean the same as one, as with `Int??` in JSON, so
     /// `.optional(.optional(x))` equals, hashes and writes as `.optional(x)`.
     case optional(JSONSchema)
+    /// The enclosing object whose `title` names `anchor`, written as
+    /// `"$ref": "#<anchor>"`, so a recursive type, such as a tree node that
+    /// holds its children, has a finite schema.
+    case reference(String)
 }
 
 extension JSONSchema {
@@ -102,7 +106,37 @@ extension JSONSchema {
         case .set(let items): .set(items.untitled)
         case .dictionary(let values): .dictionary(values.untitled)
         case .optional(let wrapped): .optional(wrapped.untitled)
-        case .null, .boolean, .number: self
+        case .null, .boolean, .number, .reference: self
+        }
+    }
+
+    /// The anchor that names an object titled `title` and its references:
+    /// the title with every character JSON Schema does not allow in an
+    /// anchor replaced by `_`, such as `Tree_Int_` for `Tree<Int>`.
+    static func anchor(_ title: String) -> String {
+        let allowed = title.enumerated().map { index, character -> Character in
+            let isAllowed = character.isASCII && (character.isLetter || character == "_" || index > 0 && (character.isNumber || "-.".contains(character)))
+            return isAllowed ? character : "_"
+        }
+        return String(allowed)
+    }
+
+    /// `scope` with this schema added under its anchor, when it is a titled
+    /// object that references may point to.
+    func scope(_ scope: [String: JSONSchema]) -> [String: JSONSchema] {
+        guard case .object(_, let title?) = self else { return scope }
+        var scope = scope
+        scope[Self.anchor(title)] = self
+        return scope
+    }
+
+    /// Whether `reference(anchor)` appears anywhere inside this schema.
+    func references(_ anchor: String) -> Bool {
+        switch self {
+        case .reference(let name): name == anchor
+        case .object(let properties, _): properties.contains { $0.value.references(anchor) }
+        case .array(let items), .set(let items), .dictionary(let items), .optional(let items): items.references(anchor)
+        default: false
         }
     }
 }
@@ -119,6 +153,7 @@ extension JSONSchema: Hashable {
         case let (.string(l, lFormat, _), .string(r, rFormat, _)): l == r && lFormat == rFormat
         case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.dictionary(l), .dictionary(r)), let (.optional(l), .optional(r)): l == r
         case let (.object(l, _), .object(r, _)): l.hasSamePairs(as: r)
+        case let (.reference(l), .reference(r)): l == r
         default: false
         }
     }
@@ -154,6 +189,9 @@ extension JSONSchema: Hashable {
         case .dictionary(let values):
             hasher.combine(9)
             hasher.combine(values)
+        case .reference(let anchor):
+            hasher.combine(10)
+            hasher.combine(anchor)
         }
     }
 }

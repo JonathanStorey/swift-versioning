@@ -63,6 +63,8 @@ private let sample = Sample(
 private let keywords: [String: @Sendable (JSONRepresentation) -> Bool] = [
     "$schema": { $0 == JSONSchema.dialect },
     "title": { $0.stringValue != nil },
+    "$anchor": { $0.stringValue != nil },
+    "$ref": { $0.stringValue?.hasPrefix("#") == true },
     "type": { ["null", "boolean", "integer", "number", "string", "array", "object"].contains($0.stringValue ?? "") },
     "enum": { $0.arrayValue != nil },
     "minimum": { $0.doubleValue != nil },
