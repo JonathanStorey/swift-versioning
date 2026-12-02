@@ -31,11 +31,10 @@ public enum JSONAnnotation: Hashable, Sendable, ExpressibleByArrayLiteral {
     case readOnly
     /// Written as `"writeOnly": true`.
     case writeOnly
-    /// A custom keyword, written as `"x-<name>": true`. JSON Schema treats an
-    /// unknown keyword as an annotation, and the `x-` prefix marks it as one.
-    case keyword(String)
-    /// A custom keyword with a value, written as `"x-<name>": "<value>"`.
-    case keyword(String, value: String)
+    /// A custom keyword, written as `"x-<name>": "<value>"`, or as
+    /// `"x-<name>": true` without a value. JSON Schema treats an unknown
+    /// keyword as an annotation, and the `x-` prefix marks it as one.
+    case keyword(String, value: String? = nil)
     /// Each of `annotations`.
     case combined([JSONAnnotation])
 
@@ -59,8 +58,7 @@ extension JSONAnnotation {
         case .deprecated: (key: "deprecated", value: true)
         case .readOnly: (key: "readOnly", value: true)
         case .writeOnly: (key: "writeOnly", value: true)
-        case .keyword(let name): (key: "x-" + name, value: true)
-        case .keyword(let name, value: let text): (key: "x-" + name, value: .string(text))
+        case .keyword(let name, let value): (key: "x-" + name, value: value.map(JSONRepresentation.string) ?? true)
         case .combined: (key: "", value: .null)
         }
     }
