@@ -62,6 +62,7 @@ private let sample = Sample(
 /// check of each value's JSON type, as the 2020-12 meta-schema states it.
 private let keywords: [String: @Sendable (JSONRepresentation) -> Bool] = [
     "$schema": { $0 == JSONSchema.dialect },
+    "title": { $0.stringValue != nil },
     "type": { ["null", "boolean", "integer", "number", "string", "array", "object"].contains($0.stringValue ?? "") },
     "enum": { $0.arrayValue != nil },
     "minimum": { $0.doubleValue != nil },
