@@ -113,9 +113,7 @@ extension Set<JSONAnnotation> {
             switch (self[index], annotation) {
             case let (.keyword(name, values), .keyword(_, more)):
                 update(with: .keyword(name, values: values.union(more)))
-            case let (.description(text), .description(other)) where text == other,
-                 let (.comment(text), .comment(other)) where text == other,
-                 (.deprecated, .deprecated), (.readOnly, .readOnly), (.writeOnly, .writeOnly):
+            case let (kept, _) where kept.pair.value == annotation.pair.value:
                 continue
             default:
                 throw Self.invalid("Two annotations give \(annotation.pair.key) different values.")
