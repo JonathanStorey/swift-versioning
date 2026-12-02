@@ -110,15 +110,18 @@ such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
 the schema without changing what it accepts. Equality, compatibility and `id`
 ignore it, so renaming a type keeps its schema the same.
 
-A type that conforms to `JSONAnnotatable`, usually a property wrapper, adds
-its `JSONAnnotation`s to the schema of every value it wraps:
+A type that conforms to `JSONAnnotatable` adds its `JSONAnnotation`s to the
+schema of every value it wraps. A property wrapper conforms through
+`JSONAnnotatedWrapper`, which supplies its `Codable` conformance so the JSON
+is unchanged, and keeps a wrapped optional optional: missing decodes as `nil`,
+and `nil` is left out.
 
 ```swift
 @propertyWrapper
-struct Deprecated<Value: Codable>: Codable, JSONAnnotatable {
-    static var annotations: Set<JSONAnnotation> { [.deprecated, .description("Use title instead.")] }
+struct Deprecated<Value: Codable>: JSONAnnotatedWrapper {
     var wrappedValue: Value
-    // init(from:) and encode(to:) use a single-value container, so the JSON is unchanged.
+    init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+    static var annotations: Set<JSONAnnotation> { [.deprecated, .description("Use title instead.")] }
 }
 
 struct Note: Codable {

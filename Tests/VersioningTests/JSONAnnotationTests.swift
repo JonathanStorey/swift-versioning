@@ -2,42 +2,27 @@ import Foundation
 import Testing
 @testable import Versioning
 
-// Wrappers that add their annotation to the schema and leave the JSON as it is.
+// Wrappers that add their annotations to the schema and leave the JSON as it is.
 
-@propertyWrapper private struct Deprecated<Value: Codable>: Codable, JSONAnnotatable {
+@propertyWrapper private struct Deprecated<Value: Codable>: JSONAnnotatedWrapper {
     static var annotations: Set<JSONAnnotation> { [.deprecated] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
-    init(from decoder: any Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(Value.self) }
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(wrappedValue)
-    }
 }
 
-@propertyWrapper private struct Documented<Value: Codable>: Codable, JSONAnnotatable {
+@propertyWrapper private struct Documented<Value: Codable>: JSONAnnotatedWrapper {
     static var annotations: Set<JSONAnnotation> { [.description("A name."), .keyword("indexed")] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
-    init(from decoder: any Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(Value.self) }
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(wrappedValue)
-    }
 }
 
-@propertyWrapper private struct Redocumented<Value: Codable>: Codable, JSONAnnotatable {
+@propertyWrapper private struct Redocumented<Value: Codable>: JSONAnnotatedWrapper {
     static var annotations: Set<JSONAnnotation> { [.description("Another name.")] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
-    init(from decoder: any Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(Value.self) }
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(wrappedValue)
-    }
 }
 
 private struct Profile: Codable {
@@ -47,28 +32,18 @@ private struct Profile: Codable {
     var age: Int
 }
 
-@propertyWrapper private struct Queryable<Value: Codable>: Codable, JSONAnnotatable {
+@propertyWrapper private struct Queryable<Value: Codable>: JSONAnnotatedWrapper {
     static var annotations: Set<JSONAnnotation> { [.keyword("cloudkit", values: ["queryable"])] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
-    init(from decoder: any Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(Value.self) }
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(wrappedValue)
-    }
 }
 
-@propertyWrapper private struct Sortable<Value: Codable>: Codable, JSONAnnotatable {
+@propertyWrapper private struct Sortable<Value: Codable>: JSONAnnotatedWrapper {
     static var annotations: Set<JSONAnnotation> { [.keyword("cloudkit", values: ["sortable"]), .description("A name.")] }
     var wrappedValue: Value
 
     init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
-    init(from decoder: any Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(Value.self) }
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(wrappedValue)
-    }
 }
 
 /// Stacked wrappers that combine: keyword values merge, and repeated flags and texts are kept once.
@@ -137,6 +112,21 @@ private struct Clash: Codable {
 
     @Test func twoTextsForOneKeywordThrow() {
         #expect(throws: DecodingError.self) { try JSONSchema(for: Clash.self) }
+    }
+
+    @Test func wrappedValuesWriteTheirJSONUnchanged() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let profile = Profile(nickname: "n", name: "a", note: nil, age: 1)
+        let json = String(decoding: try encoder.encode(profile), as: UTF8.self)
+        #expect(json == #"{"age":1,"name":"a","nickname":"n"}"#, "A wrapped nil is left out.")
+        let decoded = try JSONDecoder().decode(Profile.self, from: Data(json.utf8))
+        #expect(decoded.note == nil, "A missing wrapped optional decodes as nil.")
+        #expect(decoded.name == "a")
+
+        let noted = Profile(nickname: "n", name: "a", note: "x", age: 1)
+        #expect(String(decoding: try encoder.encode(noted), as: UTF8.self) == #"{"age":1,"name":"a","nickname":"n","note":"x"}"#)
+        #expect(try JSONDecoder().decode(Profile.self, from: encoder.encode(noted)).note == "x")
     }
 
     // MARK: Combining
