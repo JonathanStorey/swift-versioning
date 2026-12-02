@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Foundation's coders do not carry everything this type keeps:
 /// - `JSONDecoder` hands back typed values, so number text is normalized.
-///   `1e2` decodes as `100`.
+///   `1e2` decodes as `100`. A number `Double` would round keeps every digit
+///   as `Decimal` text, where the decoder reads `Decimal` exactly.
 /// - `JSONDecoder` does not promise key order, so decoded objects may be
 ///   reordered.
 /// - A number is encoded as `Int64`, then `UInt64`, then `Double`, or as
@@ -35,7 +36,7 @@ extension JSONRepresentation: Codable {
             } else if let value = try? container.decode(UInt64.self) {
                 self = .number(String(value))
             } else if let value = try? container.decode(Double.self) {
-                self = value.jsonRepresentation
+                self = Self.exactNumber(rounding: value, in: container) ?? value.jsonRepresentation
             } else {
                 self = .string(try container.decode(String.self))
             }
@@ -81,6 +82,22 @@ extension JSONRepresentation: Codable {
 }
 
 private extension JSONRepresentation {
+    /// The number `container` holds as `Decimal` text, when `double`, the same number, rounds it, such as
+    /// `3.1415926535897932384626433832795028841`. Returns `nil` when `double` holds it, so everyday numbers keep
+    /// `double`'s text, or when `Decimal` cannot hold it either, such as `1e300`.
+    ///
+    /// Only a `JSONDecoder` that reads a `Decimal` from the number's own text keeps it exact: swift-foundation's,
+    /// on Linux and on Apple platforms from macOS 15. An older one converts through `Double`, which would invent
+    /// digits, so those keep `double`.
+    static func exactNumber(rounding double: Double, in container: any SingleValueDecodingContainer) -> JSONRepresentation? {
+        guard #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *),
+              let decimal = try? container.decode(Decimal.self), decimal.isFinite,
+              decimal != Decimal(string: double.jsonNumberText)
+        else { return nil }
+        let text = decimal.description
+        return text.isJSONNumber && Double(text) == double ? .number(text) : nil
+    }
+
     /// This number as a `Decimal`, or `nil` when `double` already holds it
     /// exactly or `Decimal` cannot hold it either.
     func exactDecimal(unlessEqualTo double: Double) -> Decimal? {
