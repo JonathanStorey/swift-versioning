@@ -1,79 +1,81 @@
 import Foundation
 
-extension JSONSchema {
-    /// The value to assume for each schema when a required property is
-    /// missing, as a newer type assumes for data that an older one wrote
-    /// before the property existed.
-    ///
-    /// A key matches a property's schema by equality, so titles and
-    /// annotations are ignored and everything else counts. `.string()`
-    /// matches every `String`, but not a `UUID`, which is
-    /// `.string(format: .uuid)`, nor a raw-value enum, whose cases are part of
-    /// its schema. `.integer()` matches `Int`, but not `Int8`, which has
-    /// bounds, and `.number()` matches `Double`, but not `Date`, which is
-    /// `.number(format: .date)`. A schema with no entry has no default, so a
-    /// property with it is still required.
-    ///
-    /// ```swift
-    /// let defaults: JSONSchema.Defaults = [.boolean: false, .integer(): 0, .string(): "", .array(.string()): []]
-    /// ```
-    ///
-    /// An optional property never takes one, since it may already be
-    /// missing. Each operation that treats a missing required property as an
-    /// error has an overload that takes `defaults`:
-    /// ``JSONRepresentation/decode(_:defaults:)``,
-    /// `JSONDecoder.decode(_:from:defaults:)`, ``contains(_:defaults:)``,
-    /// ``isSuperset(of:defaults:)`` and ``JSONRepresentation/init(for:defaults:)``.
-    ///
-    /// Only a missing property takes a default. A value of the wrong type or
-    /// an unknown enum case was written by a type this one cannot read, so it
-    /// still fails.
-    public typealias Defaults = [JSONSchema: JSONRepresentation]
+/// The kinds of missing property a decode fills with its type's empty
+/// literal, as a newer type assumes for data that an older one wrote before
+/// the property existed.
+///
+/// A type that can be written as a literal has an empty value that cannot be
+/// mistaken for real data: `false`, `0`, `""`, `[]` or `[:]`. Types with no
+/// literal, such as `Date`, `UUID`, `URL` and raw-value enums, never take
+/// one, so a property of one of them stays required.
+///
+/// ```swift
+/// try decoder.decode(Note.self, from: data, defaults: .literals)
+/// try json.decode(Note.self, defaults: [.strings, .collections])
+/// ```
+///
+/// Only a missing property takes a default. A value of the wrong type, a
+/// required `null` or an unknown enum case was written by a type this one
+/// cannot read, so it still fails. A type the empty literal would not decode
+/// as, such as one that rejects empty text, gets no default either, since
+/// its literal initializer is never called.
+public struct JSONDefaults: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    /// A type that is `ExpressibleByBooleanLiteral`, such as `Bool`, is `false`.
+    public static let booleans = JSONDefaults(rawValue: 1 << 0)
+    /// A type that is `ExpressibleByIntegerLiteral` or
+    /// `ExpressibleByFloatLiteral`, such as `Int`, `Double` or `Decimal`, is `0`.
+    public static let numbers = JSONDefaults(rawValue: 1 << 1)
+    /// A type that is `ExpressibleByStringLiteral`, such as `String`, is `""`.
+    public static let strings = JSONDefaults(rawValue: 1 << 2)
+    /// A type that is `ExpressibleByArrayLiteral` or
+    /// `ExpressibleByDictionaryLiteral`, such as `Array`, `Set` or
+    /// `Dictionary`, is empty.
+    public static let collections = JSONDefaults(rawValue: 1 << 3)
+    /// Every kind.
+    public static let literals: JSONDefaults = [.booleans, .numbers, .strings, .collections]
 }
 
-extension Dictionary where Key == JSONSchema, Value == JSONRepresentation {
-    /// The value a missing property with `schema` takes: `null` when it is
-    /// optional, otherwise its default, or `nil` when it has none.
-    func value(forMissing schema: JSONSchema) -> JSONRepresentation? {
-        schema.isOptional ? .null : self[schema]
+extension JSONDefaults {
+    /// The JSON values to try, in order, for a missing property of `type`.
+    ///
+    /// A property wrapper that leaves its value's JSON as it is takes its
+    /// value's defaults. A type written as `nil` is `null`, as a missing
+    /// optional already is.
+    func emptyValues(for type: Any.Type) -> [JSONRepresentation] {
+        if let wrapper = type as? any JSONAnnotatedWrapper.Type { return emptyValues(for: wrapper.wrappedType) }
+        guard !isEmpty else { return [] }
+        if type is any ExpressibleByNilLiteral.Type { return [.null] }
+        var values: [JSONRepresentation] = []
+        if contains(.booleans), type is any ExpressibleByBooleanLiteral.Type { values.append(false) }
+        if contains(.numbers), type is any ExpressibleByIntegerLiteral.Type || type is any ExpressibleByFloatLiteral.Type { values.append(0) }
+        if contains(.strings), type is any ExpressibleByStringLiteral.Type { values.append("") }
+        if contains(.collections), type is any ExpressibleByArrayLiteral.Type || type is any ExpressibleByDictionaryLiteral.Type {
+            // A dictionary keyed by anything but a `String` or an `Int` is written as an array.
+            values += [[], [:]]
+        }
+        return values
     }
+}
+
+private extension JSONAnnotatedWrapper {
+    static var wrappedType: Any.Type { Value.self }
 }
 
 extension JSONRepresentation {
-    /// A whole value of `schema` built from `defaults`, or `nil` when a
-    /// required part has no default.
-    ///
-    /// A schema with a default takes it. An object without one is built from
-    /// its required properties, each the same way, and leaves its optional
-    /// properties out, as `JSONEncoder` leaves out `nil`.
-    ///
-    /// ```swift
-    /// let note = try JSONRepresentation(for: JSONSchema(for: Note.self), defaults: defaults)?.decode(Note.self)
-    /// ```
-    public init?(for schema: JSONSchema, defaults: JSONSchema.Defaults) {
-        if let value = defaults.value(forMissing: schema) {
-            self = value
-            return
-        }
-        guard case .object(let properties, _) = schema.flattened else { return nil }
-        var object: Object = []
-        for (key, property) in properties where !property.isOptional {
-            guard let value = JSONRepresentation(for: property, defaults: defaults) else { return nil }
-            object.append((key: key, value: value))
-        }
-        self = .object(object)
-    }
-
     /// Decodes `T` as ``decode(_:)`` does, except that a missing required
-    /// property takes its default from `defaults`, at any depth.
-    ///
-    /// A property's schema is `JSONSchema(for:)` of its type. Without a
-    /// default it throws the same `keyNotFound` as ``decode(_:)``.
+    /// property takes its empty literal when `defaults` includes its kind,
+    /// at any depth.
     ///
     /// ```swift
-    /// let note = try json.decode(Note.self, defaults: [.boolean: false, .string(): ""])
+    /// let note = try json.decode(Note.self, defaults: .literals)
     /// ```
-    public func decode<T: Decodable>(_ type: T.Type = T.self, defaults: JSONSchema.Defaults) throws -> T {
+    public func decode<T: Decodable>(_ type: T.Type = T.self, defaults: JSONDefaults) throws -> T {
         try DefaultsScope.$defaults.withValue(defaults) { try decode(Defaulted<T>.self).value }
     }
 }
@@ -81,11 +83,9 @@ extension JSONRepresentation {
 extension JSONDecoder {
     /// Decodes `T` from `data` as `decode(_:from:)` does, with this
     /// decoder's strategies and `userInfo`, except that a missing required
-    /// property takes its default from `defaults`, at any depth.
-    ///
-    /// A default is read as ``JSONSchema`` describes it, with
-    /// `JSONEncoder`'s default strategies.
-    public func decode<T: Decodable>(_ type: T.Type, from data: Data, defaults: JSONSchema.Defaults) throws -> T {
+    /// property takes its empty literal when `defaults` includes its kind,
+    /// at any depth.
+    public func decode<T: Decodable>(_ type: T.Type, from data: Data, defaults: JSONDefaults) throws -> T {
         try DefaultsScope.$defaults.withValue(defaults) { try decode(Defaulted<T>.self, from: data).value }
     }
 }
@@ -96,7 +96,7 @@ extension JSONDecoder {
 /// decoder it wraps, since a `JSONDecoder` the caller owns cannot carry them
 /// in its `userInfo` without being changed.
 private enum DefaultsScope {
-    @TaskLocal static var defaults: JSONSchema.Defaults = [:]
+    @TaskLocal static var defaults: JSONDefaults = []
 }
 
 /// Hands the decoder `JSONDecoder` made to `Value`, wrapped so that each
@@ -119,7 +119,7 @@ private func isReadDirectly(_ type: Any.Type) -> Bool {
 
 private struct DefaultingDecoder: Decoder {
     let decoder: any Decoder
-    let defaults: JSONSchema.Defaults
+    let defaults: JSONDefaults
 
     var codingPath: [any CodingKey] { decoder.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { decoder.userInfo }
@@ -147,20 +147,19 @@ private struct DefaultingDecoder: Decoder {
 /// default.
 private struct DefaultingKeyedContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
     let container: KeyedDecodingContainer<Key>
-    let defaults: JSONSchema.Defaults
+    let defaults: JSONDefaults
 
     var codingPath: [any CodingKey] { container.codingPath }
     var allKeys: [Key] { container.allKeys }
 
-    /// The value for `key`, its default when the key is missing, or the
-    /// error `JSONDecoder` throws when it has none.
+    /// The value for `key`, the first empty value `T` decodes when the key
+    /// is missing, or the error `JSONDecoder` throws when there is none.
     private func value<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
         guard container.contains(key) else {
-            guard let schema = try? JSONSchema(for: type), let fallback = defaults.value(forMissing: schema) else {
-                return try container.decode(type, forKey: key)
+            for empty in defaults.emptyValues(for: type) {
+                if let value = empty.decoded(type) { return value }
             }
-            // An array holds the default, since a top-level fragment is not decodable everywhere.
-            return try JSONRepresentation.array([fallback]).decode([T].self, defaults: defaults)[0]
+            return try container.decode(type, forKey: key)
         }
         guard !isReadDirectly(type) else { return try container.decode(type, forKey: key) }
         return try T(from: DefaultingDecoder(decoder: try container.superDecoder(forKey: key), defaults: defaults))
@@ -209,7 +208,7 @@ private struct DefaultingKeyedContainer<Key: CodingKey>: KeyedDecodingContainerP
 /// properties can take their defaults.
 private struct DefaultingUnkeyedContainer: UnkeyedDecodingContainer {
     var container: any UnkeyedDecodingContainer
-    let defaults: JSONSchema.Defaults
+    let defaults: JSONDefaults
 
     var codingPath: [any CodingKey] { container.codingPath }
     var count: Int? { container.count }

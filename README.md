@@ -58,6 +58,38 @@ representation with `JSONEncoder` writes the same bytes as encoding the
 original value, as long as both use `.sortedKeys`. Without it, `JSONEncoder`
 does not promise a key order.
 
+### Defaults
+
+A type that gains a required property can no longer decode what an older
+version wrote, because `JSONDecoder` throws `keyNotFound`. Passing
+`defaults` fills a missing property with its type's empty literal, at any
+depth, when the type can be written as a literal of a kind you choose:
+
+```swift
+let settings = try json.decode(Settings.self, defaults: .literals)
+let fromData = try JSONDecoder().decode(Settings.self, from: data, defaults: [.strings, .collections])
+```
+
+| Kind | Types | Empty value |
+|---|---|---|
+| `.booleans` | `ExpressibleByBooleanLiteral`, such as `Bool` | `false` |
+| `.numbers` | `ExpressibleByIntegerLiteral` or `FloatLiteral`, such as `Int`, `Double` and `Decimal` | `0` |
+| `.strings` | `ExpressibleByStringLiteral`, such as `String` | `""` |
+| `.collections` | `ExpressibleByArrayLiteral` or `DictionaryLiteral`, such as `Array`, `Set` and `Dictionary` | `[]` or `[:]` |
+
+`.literals` is every kind. A type with no literal, such as `Date`, `UUID`,
+`URL` or a raw-value enum, never takes a default, because any value would be
+mistaken for real data. A literal initializer is never called: the empty value
+is decoded, so a type that rejects it, such as one that refuses empty text,
+gets no default either. A property wrapper that leaves its value's JSON as it
+is takes its value's default.
+
+Only a missing property is filled. A value of the wrong type, a required
+`null` or an unknown enum case was written by a version this one cannot read,
+and inventing a value there would overwrite it on the next save, so it still
+fails. The `JSONDecoder` overload keeps the decoder's strategies and
+`userInfo`.
+
 ### Paths
 
 A `JSONRepresentation.Path` locates a value inside another. It is a
@@ -178,34 +210,6 @@ behind the schema can decode it.
 ```swift
 current.contains(storedJSON)     // V2 can decode this stored value
 ```
-
-### Defaults
-
-A type that gains a required property can no longer decode what an older
-version wrote, because `JSONDecoder` throws `keyNotFound`. `JSONSchema.Defaults`
-pairs a schema with the value to assume when a property of that schema is
-missing, and each operation that refuses a missing property has an overload
-that takes it.
-
-```swift
-let defaults: JSONSchema.Defaults = [.boolean: false, .integer(): 0, .string(): "", .array(.string()): []]
-
-try storedJSON.decode(SettingsV2.self, defaults: defaults)                  // a missing Bool is false
-try JSONDecoder().decode(SettingsV2.self, from: data, defaults: defaults)   // keeps the decoder's strategies
-current.contains(storedJSON, defaults: defaults)                           // whether that decode succeeds
-current.isSuperset(of: saved, defaults: defaults)                          // V2 reads everything V1 wrote
-JSONRepresentation(for: current, defaults: defaults)                       // a whole value made of defaults
-```
-
-A key matches by schema equality, so titles and annotations are ignored and
-everything else counts. `.string()` matches a `String` but not a `UUID` or a
-raw-value enum, `.integer()` matches an `Int` but not an `Int8`, and
-`.number()` matches a `Double` but not a `Date`. A schema without an entry has
-no default, so its property stays required.
-
-Only a missing property takes a default. A value of the wrong type or an
-unknown enum case was written by a version this one cannot read, and inventing
-a value there would overwrite it on the next save.
 
 ### Identity
 

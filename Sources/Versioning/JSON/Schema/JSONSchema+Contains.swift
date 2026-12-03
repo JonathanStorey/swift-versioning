@@ -23,36 +23,23 @@ extension JSONSchema {
     ///
     /// A `reference` is checked against the enclosing object it names.
     public func contains(_ value: JSONRepresentation) -> Bool {
-        contains(value, in: [:], defaults: [:])
-    }
-
-    /// Whether ``JSONRepresentation/decode(_:defaults:)`` can decode
-    /// `value` as a type with this schema: as ``contains(_:)``, except that
-    /// a missing required property counts when `defaults` holds a value for
-    /// its schema that the schema contains.
-    ///
-    /// ```swift
-    /// current.contains(storedJSON, defaults: [.boolean: false])   // V2 can decode it, taking false for what V1 never wrote
-    /// ```
-    public func contains(_ value: JSONRepresentation, defaults: Defaults) -> Bool {
-        contains(value, in: [:], defaults: defaults)
+        contains(value, in: [:])
     }
 }
 
 private extension JSONSchema {
     /// Whether this schema contains `value`, where `scope` holds each
-    /// enclosing titled object by its anchor, for references to find, and a
-    /// missing property may take its value from `defaults`.
-    func contains(_ value: JSONRepresentation, in scope: [String: JSONSchema], defaults: Defaults) -> Bool {
-        if case .annotated(let schema, _) = self { return schema.contains(value, in: scope, defaults: defaults) }
+    /// enclosing titled object by its anchor, for references to find.
+    func contains(_ value: JSONRepresentation, in scope: [String: JSONSchema]) -> Bool {
+        if case .annotated(let schema, _) = self { return schema.contains(value, in: scope) }
         let scope = self.scope(scope)
         switch (self, value) {
         case (.reference(let anchor), _):
-            return scope[anchor]?.contains(value, in: scope, defaults: defaults) ?? false
+            return scope[anchor]?.contains(value, in: scope) ?? false
         case (.optional, .null), (.null, .null), (.boolean, .bool):
             return true
         case (.optional(let wrapped), _):
-            return wrapped.contains(value, in: scope, defaults: defaults)
+            return wrapped.contains(value, in: scope)
         case (.number, .number):
             return value.doubleValue != nil
         case let (.integer(cases, minimum, maximum, _), .number):
@@ -64,17 +51,17 @@ private extension JSONSchema {
         case let (.string(cases, format, _), .string(text)):
             return (cases?.contains(text) ?? true) && (format?.accepts(text) ?? true)
         case let (.array(items), .array(elements)):
-            return elements.allSatisfy { items.contains($0, in: scope, defaults: defaults) }
+            return elements.allSatisfy { items.contains($0, in: scope) }
         case let (.set(items), .array(elements)):
-            return elements.allSatisfy { items.contains($0, in: scope, defaults: defaults) } && elements.indices.allSatisfy { index in
+            return elements.allSatisfy { items.contains($0, in: scope) } && elements.indices.allSatisfy { index in
                 elements[..<index].allSatisfy { !$0.isEquivalent(to: elements[index]) }
             }
         case let (.dictionary(values), .object(pairs)):
-            return pairs.allSatisfy { values.contains($0.value, in: scope, defaults: defaults) }
+            return pairs.allSatisfy { values.contains($0.value, in: scope) }
         case let (.object(properties, _), .object):
             return properties.allSatisfy { property in
-                let written = value[property.key] ?? defaults.value(forMissing: property.value)
-                return written.map { property.value.contains($0, in: scope, defaults: defaults) } ?? false
+                guard let written = value[property.key] else { return property.value.isOptional }
+                return property.value.contains(written, in: scope)
             }
         default:
             return false

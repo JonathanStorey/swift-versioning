@@ -20,20 +20,7 @@ extension JSONSchema {
     /// Whether a type with this schema can decode every value written under
     /// `other`, as in `reader.isSuperset(of: writer)`.
     public func isSuperset(of other: JSONSchema) -> Bool {
-        isSuperset(of: other, defaults: [:])
-    }
-
-    /// Whether a type with this schema can decode every value written under
-    /// `other` with ``JSONRepresentation/decode(_:defaults:)``: as
-    /// ``isSuperset(of:)``, except that a required property `other` lacks
-    /// counts when `defaults` holds a value for its schema that the schema
-    /// contains.
-    ///
-    /// ```swift
-    /// current.isSuperset(of: saved, defaults: [.boolean: false])   // V2 added a Bool, and reads V1 with false
-    /// ```
-    public func isSuperset(of other: JSONSchema, defaults: Defaults) -> Bool {
-        var context = References(defaults: defaults)
+        var context = References()
         return isSuperset(of: other, in: &context)
     }
 
@@ -53,11 +40,9 @@ extension JSONSchema {
     }
 }
 
-/// The defaults a missing property may take, the enclosing titled objects on
-/// each side, by anchor, and the pairs of references already being compared,
-/// which a recursive type meets again.
+/// The enclosing titled objects on each side, by anchor, and the pairs of
+/// references already being compared, which a recursive type meets again.
 private struct References {
-    var defaults: JSONSchema.Defaults
     var readers: [String: JSONSchema] = [:]
     var writers: [String: JSONSchema] = [:]
     var compared: Set<[String]> = []
@@ -114,8 +99,7 @@ private extension JSONSchema {
         case let (.object(properties, _), .object(otherProperties, _)):
             return properties.allSatisfy { property in
                 guard let written = otherProperties.first(where: { $0.key == property.key }) else {
-                    let fallback = references.defaults.value(forMissing: property.value)
-                    return fallback.map { property.value.contains($0, defaults: references.defaults) } ?? false
+                    return property.value.isOptional
                 }
                 return property.value.isSuperset(of: written.value, in: &references)
             }
