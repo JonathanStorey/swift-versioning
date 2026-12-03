@@ -105,6 +105,37 @@ private extension CodingUserInfoKey {
     static let source = CodingUserInfoKey(rawValue: "source")!
 }
 
+/// A type that supplies its own default.
+private struct Layout: Codable, Equatable, JSONDefaultable {
+    var columns: Int
+    static var defaultValue: Layout { Layout(columns: 1) }
+}
+
+/// A count written as a bare number, which `.numbers` could fill, but which supplies its own default.
+private struct Count: Codable, Equatable, ExpressibleByIntegerLiteral, JSONDefaultable {
+    var value: Int
+    static var defaultValue: Count { Count(value: 7) }
+
+    init(value: Int) { self.value = value }
+    init(integerLiteral value: Int) { self.value = value }
+    init(from decoder: any Decoder) throws { value = try decoder.singleValueContainer().decode(Int.self) }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
+private struct Page: Codable {
+    var title: String
+    var layout: Layout
+    var count: Count
+    @Flagged var flaggedLayout: Layout
+}
+
+/// The kinds that cannot be mistaken for real data.
+private let empty: JSONDefaults = [.booleans, .numbers, .strings, .collections]
+
 /// Whether `body` throws `DecodingError.keyNotFound`.
 private func throwsKeyNotFound(_ body: () throws -> Void) -> Bool {
     do {
@@ -120,9 +151,9 @@ private func throwsKeyNotFound(_ body: () throws -> Void) -> Bool {
 @Suite struct JSONDefaultsTests {
     private let old: JSONRepresentation = ["name": "A"]
 
-    @Test func aMissingPropertyTakesItsEmptyLiteral() throws {
+    @Test func aMissingPropertyTakesItsEmptyValue() throws {
         #expect(throwsKeyNotFound { _ = try old.decode(Settings.self) })
-        let settings = try old.decode(Settings.self, defaults: .literals)
+        let settings = try old.decode(Settings.self, defaults: empty)
         #expect(settings == Settings(name: "A", isPinned: false, count: 0, ratio: 0, scale: 0, amount: 0, level: 0, tags: [], labels: [], scores: [:]))
     }
 
@@ -137,34 +168,52 @@ private func throwsKeyNotFound(_ body: () throws -> Void) -> Bool {
         #expect(settings.tags.isEmpty && settings.scores.isEmpty && settings.isPinned)
     }
 
-    @Test func kindsCombineAsASet() {
-        #expect([.literals, .booleans] as JSONDefaults == .literals)
-        #expect(JSONDefaults.literals.isSuperset(of: [.booleans, .numbers, .strings, .collections]))
-    }
-
-    @Test func typesWithoutALiteralStayRequired() throws {
+    @Test func typesNoKindCoversStayRequired() throws {
         let entry: JSONRepresentation = ["edited": 0, "mood": "calm", "id": "E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "link": "https://example.com"]
         _ = try entry.decode(Entry.self)
         for key in ["edited", "mood", "id", "link"] {
             var json = entry
             json[[.key(key)]] = nil
-            #expect(throwsKeyNotFound { _ = try json.decode(Entry.self, defaults: .literals) }, "\(key) has no literal.")
+            #expect(throwsKeyNotFound { _ = try json.decode(Entry.self, defaults: empty) }, "\(key) is not filled.")
+        }
+        for key in ["mood", "link"] {
+            var json = entry
+            json[[.key(key)]] = nil
+            #expect(throwsKeyNotFound { _ = try json.decode(Entry.self, defaults: [.booleans, .numbers, .strings, .collections, .dates, .uuids]) }, "\(key) has no kind.")
         }
     }
 
+    @Test func onlyDatesAndUUIDsFillDatesAndUUIDs() throws {
+        let entry: JSONRepresentation = ["mood": "calm", "link": "https://example.com"]
+        #expect(throwsKeyNotFound { _ = try entry.decode(Entry.self, defaults: [.numbers, .strings]) }, "A Date is a JSON number, but not a number kind.")
+        #expect(throwsKeyNotFound { _ = try entry.decode(Entry.self, defaults: [.numbers, .strings, .dates]) }, "A UUID is a JSON string, but not a string kind.")
+        let filled = try entry.decode(Entry.self, defaults: [.dates, .uuids])
+        #expect(filled.edited == .distantPast)
+        #expect(filled.id == UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
+    }
+
+    @Test func aTypeSuppliesItsOwnDefault() throws {
+        let json: JSONRepresentation = ["title": "A"]
+        #expect(throwsKeyNotFound { _ = try json.decode(Page.self) }, "decode(_:) never fills.")
+        let page = try json.decode(Page.self, defaults: [])
+        #expect(page.layout == Layout(columns: 1))
+        #expect(page.flaggedLayout == Layout(columns: 1), "A wrapper takes its value's own default.")
+        #expect(try json.decode(Page.self, defaults: .numbers).count == Count(value: 7), "A type's own default comes before its kind.")
+    }
+
     @Test func aTypeThatRejectsTheEmptyLiteralGetsNoDefault() {
-        #expect(throwsKeyNotFound { _ = try JSONRepresentation.object([]).decode(Person.self, defaults: .literals) })
+        #expect(throwsKeyNotFound { _ = try JSONRepresentation.object([]).decode(Person.self, defaults: empty) })
     }
 
     @Test func aWrittenValueIsNeverReplaced() throws {
         #expect(throws: DecodingError.self, "A value of the wrong type still fails.") {
-            try (["name": "A", "isPinned": "yes"] as JSONRepresentation).decode(Settings.self, defaults: .literals)
+            try (["name": "A", "isPinned": "yes"] as JSONRepresentation).decode(Settings.self, defaults: empty)
         }
         #expect(throws: DecodingError.self, "A required null still fails.") {
-            try (["name": .null] as JSONRepresentation).decode(Settings.self, defaults: .literals)
+            try (["name": .null] as JSONRepresentation).decode(Settings.self, defaults: empty)
         }
         let newer: JSONRepresentation = ["edited": 0, "mood": "sleepy", "id": "E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "link": "https://example.com"]
-        #expect(throws: DecodingError.self, "An unknown enum case still fails.") { try newer.decode(Entry.self, defaults: .literals) }
+        #expect(throws: DecodingError.self, "An unknown enum case still fails.") { try newer.decode(Entry.self, defaults: empty) }
     }
 
     @Test func nestedValuesFill() throws {
@@ -174,7 +223,7 @@ private func throwsKeyNotFound(_ body: () throws -> Void) -> Bool {
             "lookup": ["k": ["title": "C"]],
             "flagged": ["title": "D"],
         ]
-        let board = try json.decode(Board.self, defaults: .literals)
+        let board = try json.decode(Board.self, defaults: empty)
         #expect(board.cards == [Card(title: "A", isDone: false)])
         #expect(board.pinned == Card(title: "B", isDone: false))
         #expect(board.lookup["k"] == Card(title: "C", isDone: false))
@@ -188,14 +237,18 @@ private func throwsKeyNotFound(_ body: () throws -> Void) -> Bool {
         json[["count"]] = nil
         var expected = attachment
         expected.count = 0
-        #expect(try json.decode(Attachment.self, defaults: .literals) == expected)
+        #expect(try json.decode(Attachment.self, defaults: empty) == expected)
+
+        json[["data"]] = nil
+        expected.data = Data()
+        #expect(try json.decode(Attachment.self, defaults: [.collections, .numbers]) == expected, "Data is an empty collection.")
     }
 
     @Test func jsonDecoderKeepsItsStrategiesAndUserInfo() throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         decoder.userInfo[.source] = "test"
-        let log = try decoder.decode(Log.self, from: Data(#"{"stamp":{"at":86400}}"#.utf8), defaults: .literals)
+        let log = try decoder.decode(Log.self, from: Data(#"{"stamp":{"at":86400}}"#.utf8), defaults: empty)
         #expect(log.stamp.at == Date(timeIntervalSince1970: 86400))
         #expect(log.stamp.source == "test")
         #expect(log.count == 0)

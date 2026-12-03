@@ -1,24 +1,24 @@
 import Foundation
 
-/// The kinds of missing property a decode fills with its type's empty
-/// literal, as a newer type assumes for data that an older one wrote before
-/// the property existed.
+/// The kinds of missing property a decode fills with an empty value, as a
+/// newer type assumes for data that an older one wrote before the property
+/// existed.
 ///
-/// A type that can be written as a literal has an empty value that cannot be
-/// mistaken for real data: `false`, `0`, `""`, `[]` or `[:]`. Types with no
-/// literal, such as `Date`, `UUID`, `URL` and raw-value enums, never take
-/// one, so a property of one of them stays required.
+/// Kinds are chosen by Swift type, not by JSON shape. A `Date` is written as
+/// a number and a `UUID` as a string, but `.numbers` and `.strings` never
+/// fill them. Only `.dates` and `.uuids` do, so leaving those out keeps them
+/// required. Types no kind covers, such as `URL` and raw-value enums, always
+/// stay required, unless the type is ``JSONDefaultable``.
 ///
 /// ```swift
-/// try decoder.decode(Note.self, from: data, defaults: .literals)
-/// try json.decode(Note.self, defaults: [.strings, .collections])
+/// try decoder.decode(Note.self, from: data, defaults: [.booleans, .numbers, .strings, .collections])
 /// ```
 ///
 /// Only a missing property takes a default. A value of the wrong type, a
 /// required `null` or an unknown enum case was written by a type this one
-/// cannot read, so it still fails. A type the empty literal would not decode
+/// cannot read, so it still fails. A type the empty value would not decode
 /// as, such as one that rejects empty text, gets no default either, since
-/// its literal initializer is never called.
+/// no literal initializer is called.
 public struct JSONDefaults: OptionSet, Hashable, Sendable {
     public let rawValue: Int
 
@@ -35,13 +35,43 @@ public struct JSONDefaults: OptionSet, Hashable, Sendable {
     public static let strings = JSONDefaults(rawValue: 1 << 2)
     /// A type that is `ExpressibleByArrayLiteral` or
     /// `ExpressibleByDictionaryLiteral`, such as `Array`, `Set` or
-    /// `Dictionary`, is empty.
+    /// `Dictionary`, is empty, and so is `Data`.
     public static let collections = JSONDefaults(rawValue: 1 << 3)
-    /// Every kind.
-    public static let literals: JSONDefaults = [.booleans, .numbers, .strings, .collections]
+    /// A `Date` is `Date.distantPast`, which sorts before every real date and
+    /// can be checked with `== .distantPast`.
+    public static let dates = JSONDefaults(rawValue: 1 << 4)
+    /// A `UUID` is all zeros. Every missing one gets the same value, so do
+    /// not rely on it to identify anything.
+    public static let uuids = JSONDefaults(rawValue: 1 << 5)
+}
+
+/// A type that supplies its own value for a missing property, ahead of any
+/// ``JSONDefaults`` kind, in `decode(_:defaults:)`.
+///
+/// ```swift
+/// struct Layout: Codable, JSONDefaultable {
+///     var columns: Int
+///     static var defaultValue: Layout { Layout(columns: 1) }
+/// }
+/// ```
+///
+/// Plain `decode(_:)` never uses it, so a missing property still throws
+/// there.
+public protocol JSONDefaultable: Decodable {
+    /// The value a missing property of this type takes.
+    static var defaultValue: Self { get }
 }
 
 extension JSONDefaults {
+    /// The value a missing property of `type` takes from its own
+    /// ``JSONDefaultable`` conformance, or from its wrapped value's.
+    static func defaultValue(for type: Any.Type) -> Any? {
+        if let wrapper = type as? any JSONAnnotatedWrapper.Type {
+            return defaultValue(for: wrapper.wrappedType).flatMap { wrapper.wrapping($0) }
+        }
+        return (type as? any JSONDefaultable.Type)?.defaultValue
+    }
+
     /// The JSON values to try, in order, for a missing property of `type`.
     ///
     /// A property wrapper that leaves its value's JSON as it is takes its
@@ -59,21 +89,29 @@ extension JSONDefaults {
             // A dictionary keyed by anything but a `String` or an `Int` is written as an array.
             values += [[], [:]]
         }
+        if contains(.collections), type is Data.Type { values.append("") }
+        if contains(.dates), type is Date.Type { values.append(.number(String(Int64(Date.distantPast.timeIntervalSinceReferenceDate)))) }
+        if contains(.uuids), type is UUID.Type { values.append("00000000-0000-0000-0000-000000000000") }
         return values
     }
 }
 
 private extension JSONAnnotatedWrapper {
     static var wrappedType: Any.Type { Value.self }
+
+    /// This wrapper around `value`, or `nil` when `value` is not a `Value`.
+    static func wrapping(_ value: Any) -> Self? {
+        (value as? Value).map(Self.init(wrappedValue:))
+    }
 }
 
 extension JSONRepresentation {
     /// Decodes `T` as ``decode(_:)`` does, except that a missing required
-    /// property takes its empty literal when `defaults` includes its kind,
-    /// at any depth.
+    /// property, at any depth, takes its ``JSONDefaultable`` value, or else
+    /// its empty value when `defaults` includes its kind.
     ///
     /// ```swift
-    /// let note = try json.decode(Note.self, defaults: .literals)
+    /// let note = try json.decode(Note.self, defaults: [.booleans, .strings])
     /// ```
     public func decode<T: Decodable>(_ type: T.Type = T.self, defaults: JSONDefaults) throws -> T {
         try DefaultsScope.$defaults.withValue(defaults) { try decode(Defaulted<T>.self).value }
@@ -83,8 +121,8 @@ extension JSONRepresentation {
 extension JSONDecoder {
     /// Decodes `T` from `data` as `decode(_:from:)` does, with this
     /// decoder's strategies and `userInfo`, except that a missing required
-    /// property takes its empty literal when `defaults` includes its kind,
-    /// at any depth.
+    /// property, at any depth, takes its ``JSONDefaultable`` value, or else
+    /// its empty value when `defaults` includes its kind.
     public func decode<T: Decodable>(_ type: T.Type, from data: Data, defaults: JSONDefaults) throws -> T {
         try DefaultsScope.$defaults.withValue(defaults) { try decode(Defaulted<T>.self, from: data).value }
     }
@@ -152,10 +190,12 @@ private struct DefaultingKeyedContainer<Key: CodingKey>: KeyedDecodingContainerP
     var codingPath: [any CodingKey] { container.codingPath }
     var allKeys: [Key] { container.allKeys }
 
-    /// The value for `key`, the first empty value `T` decodes when the key
-    /// is missing, or the error `JSONDecoder` throws when there is none.
+    /// The value for `key`. When the key is missing, it is `T`'s own
+    /// default, or the first empty value `T` decodes, or the error
+    /// `JSONDecoder` throws when there is neither.
     private func value<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
         guard container.contains(key) else {
+            if let value = JSONDefaults.defaultValue(for: type) as? T { return value }
             for empty in defaults.emptyValues(for: type) {
                 if let value = empty.decoded(type) { return value }
             }
