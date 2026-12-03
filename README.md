@@ -179,6 +179,34 @@ behind the schema can decode it.
 current.contains(storedJSON)     // V2 can decode this stored value
 ```
 
+### Defaults
+
+A type that gains a required property can no longer decode what an older
+version wrote, because `JSONDecoder` throws `keyNotFound`. `JSONSchema.Defaults`
+pairs a schema with the value to assume when a property of that schema is
+missing, and each operation that refuses a missing property has an overload
+that takes it.
+
+```swift
+let defaults: JSONSchema.Defaults = [.boolean: false, .integer(): 0, .string(): "", .array(.string()): []]
+
+try storedJSON.decode(SettingsV2.self, defaults: defaults)                  // a missing Bool is false
+try JSONDecoder().decode(SettingsV2.self, from: data, defaults: defaults)   // keeps the decoder's strategies
+current.contains(storedJSON, defaults: defaults)                           // whether that decode succeeds
+current.isSuperset(of: saved, defaults: defaults)                          // V2 reads everything V1 wrote
+JSONRepresentation(for: current, defaults: defaults)                       // a whole value made of defaults
+```
+
+A key matches by schema equality, so titles and annotations are ignored and
+everything else counts. `.string()` matches a `String` but not a `UUID` or a
+raw-value enum, `.integer()` matches an `Int` but not an `Int8`, and
+`.number()` matches a `Double` but not a `Date`. A schema without an entry has
+no default, so its property stays required.
+
+Only a missing property takes a default. A value of the wrong type or an
+unknown enum case was written by a version this one cannot read, and inventing
+a value there would overwrite it on the next save.
+
 ### Identity
 
 `id` is a stable `UUID` computed from the schema alone: the ``Checksum`` of
