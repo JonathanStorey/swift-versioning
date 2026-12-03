@@ -58,6 +58,53 @@ representation with `JSONEncoder` writes the same bytes as encoding the
 original value, as long as both use `.sortedKeys`. Without it, `JSONEncoder`
 does not promise a key order.
 
+### Defaults
+
+A type that gains a required property can no longer decode what an older
+version wrote, because `JSONDecoder` throws `keyNotFound`. Passing
+`defaults` fills a missing property, at any depth, with an empty value when
+its type belongs to a kind you choose:
+
+```swift
+let settings = try json.decode(Settings.self, defaults: [.booleans, .numbers, .strings, .collections])
+let fromData = try JSONDecoder().decode(Settings.self, from: data, defaults: [.strings, .collections])
+```
+
+| Kind | Types | Empty value |
+|---|---|---|
+| `.booleans` | `ExpressibleByBooleanLiteral`, such as `Bool` | `false` |
+| `.numbers` | `ExpressibleByIntegerLiteral` or `FloatLiteral`, such as `Int`, `Double` and `Decimal` | `0` |
+| `.strings` | `ExpressibleByStringLiteral`, such as `String` | `""` |
+| `.collections` | `ExpressibleByArrayLiteral` or `DictionaryLiteral`, such as `Array`, `Set` and `Dictionary`, and `Data` | empty |
+| `.dates` | `Date` | `Date.distantPast` |
+| `.uuids` | `UUID` | all zeros |
+
+Kinds go by Swift type, not JSON shape. A `Date` is written as a number and a
+`UUID` as a string, but only `.dates` and `.uuids` fill them, so leaving those
+out keeps them required. That is usually right: a placeholder date reads as
+real, and every missing UUID gets the same value. `URL` and raw-value enums
+are never filled by a kind.
+
+A type can supply its own value instead by conforming to `JSONDefaultable`,
+which comes before any kind. This covers structs and enums you own:
+
+```swift
+struct Layout: Codable, JSONDefaultable {
+    var columns: Int
+    static var defaultValue: Layout { Layout(columns: 1) }
+}
+```
+
+No literal initializer is called. The empty value is decoded, so a type that
+rejects it, such as one that refuses empty text, gets no default. A property
+wrapper that leaves its value's JSON as it is takes its value's default.
+
+Only a missing property is filled. A value of the wrong type, a required
+`null` or an unknown enum case was written by a version this one cannot read,
+and inventing a value there would overwrite it on the next save, so it still
+fails. Plain `decode(_:)` never fills anything, and the `JSONDecoder`
+overload keeps the decoder's strategies and `userInfo`.
+
 ### Paths
 
 A `JSONRepresentation.Path` locates a value inside another. It is a
