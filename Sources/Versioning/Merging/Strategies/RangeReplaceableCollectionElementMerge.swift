@@ -1,6 +1,7 @@
 /// Merges a collection element by element, like a three-way merge of
 /// lines: an element either side removed is removed, and what each side
-/// inserted goes where it was inserted, ours first. Elements match by `==`,
+/// inserted goes where it was inserted, ours first, but an insertion before
+/// an element the other side replaced goes before the replacement. Elements match by `==`,
 /// so an element both sides replaced differently conflicts, unless `favoring` names a side. A `String`
 /// merges character by character. Needs a base.
 public struct RangeReplaceableCollectionElementMerge<Value: RangeReplaceableCollection & Sendable>: MergeStrategy
@@ -29,7 +30,10 @@ where Value.Element: Equatable {
 extension Array where Element: Equatable {
     /// Merges element by element, like a three-way merge of lines. An
     /// element either side removed is removed, and what each side inserted
-    /// goes where it was inserted, ours first. Where both sides replaced one
+    /// goes where it was inserted, ours first, but where one side replaced an
+    /// element and the other only inserted before it, the insertion goes
+    /// first, so the result does not depend on which side is ours, as when
+    /// appending a word turns the last word into a replacement. Where both sides replaced one
     /// element with one element each, `replaced` merges ours, theirs and the
     /// base element, and by default only equal replacements merge. Any other
     /// replacement both sides made conflicts.
@@ -53,6 +57,10 @@ extension Array where Element: Equatable {
                 // Both replaced the element that follows.
                 guard inserted.count == 1, theirsInserted.count == 1 else { throw MergeConflict() }
                 merged.append(try replaced(inserted[0], theirsInserted[0], base[index]))
+            } else if index < base.count, mine.removed.contains(index) != other.removed.contains(index) {
+                // One side replaced the element and the other only inserted
+                // before it: the insertion goes first, then the replacement.
+                merged += mine.removed.contains(index) ? theirsInserted + inserted : inserted + theirsInserted
             } else {
                 merged += inserted + theirsInserted
             }

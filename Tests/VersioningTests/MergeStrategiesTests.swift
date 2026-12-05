@@ -77,6 +77,20 @@ private struct Tally: Mergeable, Equatable, Sendable {
         #expect(try strategy.merge(ours: "the fox", theirs: "the fox") == "the fox")
     }
 
+    @Test func anAppendedWordAndAnInsertedWordCombineEitherWay() throws {
+        // Appending makes the last word a replacement ("spec" becomes "spec "),
+        // so the other side's insertion before it must still come first.
+        let strategy = StringWordMerge<String>()
+        #expect(try strategy.merge(base: "write the spec", ours: "write the full spec", theirs: "write the spec today") == "write the full spec today")
+        #expect(try strategy.merge(base: "write the spec", ours: "write the spec today", theirs: "write the full spec") == "write the full spec today")
+    }
+
+    @Test func anInsertionGoesBeforeTheOtherSidesReplacement() throws {
+        let strategy = RangeReplaceableCollectionElementMerge<[String]>()
+        #expect(try strategy.merge(base: ["a", "b"], ours: ["a", "B"], theirs: ["a", "x", "b"]) == ["a", "x", "B"])
+        #expect(try strategy.merge(base: ["a", "b"], ours: ["a", "x", "b"], theirs: ["a", "B"]) == ["a", "x", "B"])
+    }
+
     @Test func insertionsFromBothSidesAreKept() throws {
         let strategy = RangeReplaceableCollectionElementMerge<[String]>()
         #expect(try strategy.merge(base: ["boil", "stir", "serve"], ours: ["boil", "salt", "stir", "serve"], theirs: ["stir", "serve", "eat"]) == ["salt", "stir", "serve", "eat"])
