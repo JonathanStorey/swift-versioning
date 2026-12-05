@@ -1,3 +1,5 @@
+import Synchronization
+
 extension JSONRepresentation {
     /// The location of a value inside a ``JSONRepresentation``, from the root.
     ///
@@ -338,6 +340,20 @@ extension JSONRepresentation.Path {
     /// value's path. A stored value that cannot be told apart, such as one
     /// whose type rejects its placeholder, gives `nil`.
     public init?<Root: Decodable>(keyPath: PartialKeyPath<Root>) {
+        // Each key path is looked up once, since finding it decodes a placeholder and records a schema.
+        if let cached = pathsByKeyPath.withLock({ $0[CachedKeyPath(keyPath)] }) {
+            guard let cached else { return nil }
+            self = cached
+            return
+        }
+        let found = Self.find(keyPath)
+        pathsByKeyPath.withLock { $0[CachedKeyPath(keyPath)] = found }
+        guard let found else { return nil }
+        self = found
+    }
+
+    /// The path of the value `keyPath` reads, as ``init(keyPath:)`` describes.
+    private static func find<Root: Decodable>(_ keyPath: PartialKeyPath<Root>) -> Self? {
         guard let recorded = try? JSONSchema.placeholder(for: Root.self),
               let json = JSONRepresentation(reading: keyPath, on: recorded.value) else { return nil }
         let leaves = json.leaves
@@ -361,7 +377,19 @@ extension JSONRepresentation.Path {
            !stored.unwrapped.isCompatible(with: expected.unwrapped) {
             return nil
         }
-        self = found
+        return found
+    }
+}
+
+/// The path each key path was found at, or `nil` when it has none.
+private let pathsByKeyPath = Mutex<[CachedKeyPath: JSONRepresentation.Path?]>([:])
+
+/// A key path as a cache key. A key path is immutable once made, so sharing one between threads is safe.
+private struct CachedKeyPath: Hashable, @unchecked Sendable {
+    let keyPath: AnyKeyPath
+
+    init(_ keyPath: AnyKeyPath) {
+        self.keyPath = keyPath
     }
 }
 
