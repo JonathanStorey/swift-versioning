@@ -46,5 +46,7 @@ struct TimestampTests {
         #expect(try JSONSchema(for: Edit.self) == .object([(key: "name", value: .string()), (key: "timestamp", value: .string(format: .uuid))]))
         #expect(JSONRepresentation.Path(keyPath: \Edit.timestamp)?.description == "$.timestamp")
         #expect(JSONRepresentation.Path(keyPath: \Edit.name)?.description == "$.name")
+        #expect(try JSONSchema(for: Edit.self).description.contains(#""timestamp":{"type":"string","format":"uuid","x-uuid-version":"7"}"#))
+        #expect(try JSONSchema(for: UUID.self).description == #"{"type":"string","format":"uuid"}"#)
     }
 }
