@@ -40,9 +40,10 @@ extension JSONRepresentation {
         }
         set {
             guard let path = Path(keyPath: keyPath) else { return }
-            guard let newValue else { return self[path] = nil }
+            guard let newValue else { return self[path] = .none }
             guard let json = try? JSONRepresentation(newValue) else { return }
-            self[path] = json == .null ? nil : json
+            // `.none`, since a bare `nil` here would be `JSONRepresentation.null`, which is nil-literal expressible.
+            self[path] = json == .null ? .none : .some(json)
         }
     }
 }
