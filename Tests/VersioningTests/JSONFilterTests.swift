@@ -87,5 +87,6 @@ struct JSONFilterTests {
         let first = JSONRepresentation.Path(keyPath: \Card.title)
         #expect(first?.description == "$.name")
         #expect(JSONRepresentation.Path(keyPath: \Card.title) == first)
+        #expect(JSONRepresentation.Path(keyPath: \Card.subtitle)?.description == "$.subtitle")
     }
 }

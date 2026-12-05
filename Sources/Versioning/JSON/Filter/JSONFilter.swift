@@ -178,6 +178,10 @@ extension PredicateExpressions.Value: FilterExpression {
     }
 }
 
+extension PredicateExpressions.NilLiteral: FilterExpression {
+    var constant: JSONRepresentation? { .null }
+}
+
 extension PredicateExpressions.Equal: FilterExpression {
     func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
         .comparing(lhs, .equal, rhs, in: input)
