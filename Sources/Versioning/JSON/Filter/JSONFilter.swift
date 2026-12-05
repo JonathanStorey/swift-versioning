@@ -166,6 +166,9 @@ extension PredicateExpressions.KeyPath: FilterExpression {
 extension PredicateExpressions.Value: FilterExpression {
     var constant: JSONRepresentation? {
         if let condition = value as? Bool { return .bool(condition) }
+        // A cast unwraps an optional, so `nil` would fail to cast to `Encodable`.
+        let mirror = Mirror(reflecting: value)
+        if mirror.displayStyle == .optional, mirror.children.isEmpty { return .null }
         guard let value = value as? any Encodable else { return nil }
         return try? JSONRepresentation(value)
     }
