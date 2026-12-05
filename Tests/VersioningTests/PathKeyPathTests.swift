@@ -40,7 +40,7 @@ private struct Note: Codable {
 
 /// `JSONRepresentation.Path(_:)` finds where a key path's value is stored.
 struct PathKeyPathTests {
-    func path(_ keyPath: PartialKeyPath<Note>) -> String? {
+    private func path(_ keyPath: PartialKeyPath<Note>) -> String? {
         JSONRepresentation.Path(keyPath)?.description
     }
 
