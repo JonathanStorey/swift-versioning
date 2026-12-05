@@ -133,6 +133,9 @@ private let corpus: [JSONSchema] = [
     .annotated(.optional(.integer()), [.comment("c"), .readOnly, .keyword("k", values: ["v"])]),
     .annotated(.array(.string()), [.keyword("list", values: ["a", "b"]), .description("d")]),
     .object([(key: "a", value: .annotated(.optional(.string()), [.writeOnly]))]),
+    .any,
+    .annotated(.any, [.keyword("flag", values: ["v"])]),
+    .object([(key: "a", value: .optional(.annotated(.any, [.keyword("flag")])))]),
 ]
 
 @Suite struct JSONSchemaStandardTests {
@@ -334,6 +337,7 @@ private let corpus: [JSONSchema] = [
             ("set", .set(.optional(.number())), [[1, 2.5, .null], []], [[1, 1], [.null, .null], ["1"]]),
             ("dictionary", .dictionary(.set(.string())), [["a": ["x"], "b": []]], [["a": ["x", "x"]], ["a": "x"]]),
             ("bounds", .integer(minimum: -1, maximum: 1), [-1, 0, 1, .number("1e0")], [-2, 2, 0.5]),
+            ("any", .annotated(.any, [.keyword("flag", values: ["v"])]), [.null, true, 1, "a", [1, "b"], ["c": [.null]]], []),
         ]
     }
 

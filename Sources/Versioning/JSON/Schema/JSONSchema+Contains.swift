@@ -4,6 +4,7 @@ extension JSONSchema {
     /// Whether a type with this schema can decode `value`, following the same
     /// `JSONDecoder` rules as ``isSuperset(of:)``:
     ///
+    /// - `any` accepts every value.
     /// - An object ignores keys it does not declare.
     /// - An optional property may be missing or `null`.
     /// - An `integer` accepts any number with a whole value, including text
@@ -36,6 +37,8 @@ private extension JSONSchema {
         switch (self, value) {
         case (.reference(let anchor), _):
             return scope[anchor]?.contains(value, in: scope) ?? false
+        case (.any, _):
+            return true
         case (.optional, .null), (.null, .null), (.boolean, .bool):
             return true
         case (.optional(let wrapped), _):

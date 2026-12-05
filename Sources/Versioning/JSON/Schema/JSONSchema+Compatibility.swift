@@ -1,6 +1,7 @@
 /// Compatibility follows `JSONDecoder`. A schema is read as the set of JSON
 /// values a type decodes successfully:
 ///
+/// - `any` accepts every schema, and only `any` accepts `any`.
 /// - An object ignores keys it does not declare.
 /// - An optional property may be missing or `null`.
 /// - An `integer` is a valid `number`, because `Double` decodes `1`.
@@ -55,6 +56,7 @@ private extension JSONSchema {
     func isSuperset(of other: JSONSchema, in references: inout References) -> Bool {
         if case .annotated(let schema, _) = self { return schema.isSuperset(of: other, in: &references) }
         if case .annotated(let schema, _) = other { return isSuperset(of: schema, in: &references) }
+        if case .any = self { return true }
         references.readers = scope(references.readers)
         references.writers = other.scope(references.writers)
         let saved = references
@@ -80,7 +82,7 @@ private extension JSONSchema {
             return true
         case (.optional(let wrapped), _):
             return wrapped.isSuperset(of: other, in: &references)
-        case (.null, .null), (.boolean, .boolean), (.number, .number), (.number, .integer):
+        case (.any, .any), (.null, .null), (.boolean, .boolean), (.number, .number), (.number, .integer):
             return true
         case let (.integer(cases, minimum, maximum, _), .integer(otherCases, otherMinimum, otherMaximum, _)):
             if let otherCases {
