@@ -120,3 +120,33 @@ private struct Note: Codable {
         #expect(plain.city != "", "Only placeholder(for:) uses unique values.")
     }
 }
+
+private struct Scores: Codable {
+    var byName: [String: Int]
+}
+
+/// A dictionary that only accepts keys made of digits.
+private struct Numbered: Codable {
+    var byNumber: [String: Int]
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        byNumber = try container.decode([String: Int].self, forKey: .byNumber)
+        guard byNumber.keys.allSatisfy({ $0.allSatisfy(\.isNumber) }) else {
+            throw DecodingError.dataCorruptedError(forKey: .byNumber, in: container, debugDescription: "Keys are numbers.")
+        }
+    }
+}
+
+struct PlaceholderDictionaryTests {
+    @Test func aDictionaryHoldsOneValueAtItsPath() throws {
+        let recorded = try JSONSchema.placeholder(for: Scores.self)
+        let value = try #require(recorded.value.byName["*"])
+        #expect(recorded.scalars[try JSONRepresentation(value)] == ["byName", "*"])
+    }
+
+    @Test func aTypeThatRejectsTheKeyGetsAnEmptyDictionary() throws {
+        #expect(try JSONSchema.placeholder(for: Numbered.self).value.byNumber.isEmpty)
+        #expect(try JSONSchema(for: Numbered.self) == .object([(key: "byNumber", value: .dictionary(.integer()))]))
+    }
+}

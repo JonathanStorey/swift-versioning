@@ -366,15 +366,10 @@ extension JSONRepresentation.Path {
 }
 
 private extension JSONRepresentation.Path {
-    /// The path with `suffix` taken off its end, or `nil` when it does not end
-    /// with it. A placeholder's dictionary key `"*"` matches any key.
+    /// The path with `suffix` taken off its end, or `nil` when it does not end with it.
     func removing(suffix: Self) -> Self? {
-        guard count >= suffix.count else { return nil }
-        let tail = self[(endIndex - suffix.count)...]
-        let matches = zip(tail, suffix).allSatisfy { mine, theirs in
-            mine == theirs || (mine == .key("*") && theirs.intValue == nil)
-        }
-        return matches ? Self(dropLast(suffix.count)) : nil
+        guard count >= suffix.count, self[(endIndex - suffix.count)...].elementsEqual(suffix) else { return nil }
+        return Self(dropLast(suffix.count))
     }
 }
 
