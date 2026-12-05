@@ -296,8 +296,21 @@ Applying it to `stored` gives a value that `Settings` decodes the same as
 
 ### Storing a difference
 
-`JSONDifference` is `Codable`, `Hashable` and `Sendable`. It encodes as an
-array of changes, and its `description` is the readable form shown above.
+`JSONDifference` is `Codable`, `Hashable` and `Sendable`. It encodes as a
+JSON Patch (RFC 6902) that any patch library can apply, and its `description`
+is the readable form shown above.
+
+```json
+[{"op": "test", "path": "/theme", "value": "dark", "associatedWith": "theme"},
+ {"op": "add", "path": "/theme", "value": "light", "associatedWith": "theme"}]
+```
+
+A removal is a `test` of the old value, then a `remove` unless the `add` that
+follows replaces it in place. `associatedWith` links a moved or replaced
+value to its partner, and `jsonPath` appears when a key such as `"0"` would
+otherwise read as an index. Patch readers ignore both. Decoding reads these
+patches back, and throws on `replace`, `move`, `copy` or a `remove` without
+its `test`, since a difference must know every value it removes.
 
 ## Merging
 
