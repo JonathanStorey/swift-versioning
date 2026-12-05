@@ -7,7 +7,7 @@ extension Date {
     /// of its millisecond, which means another generator wrote those bits. A version 7 UUID
     /// from another library still decodes to the correct millisecond, with an arbitrary
     /// sub-millisecond part.
-    public init?(_ timestamp: UUID) {
+    init?(_ timestamp: UUID) {
         guard let payload = timestamp.payload else { return nil }
         let field = payload >> (UUID.payloadBits - UUID.timestampBits)
         let milliseconds = Int128(field >> UUID.tickIndexBits)

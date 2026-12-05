@@ -160,16 +160,16 @@ import Testing
     @Test func outOfRangeDatesThrowWithoutDisturbingTheRun() throws {
         let generator = TimestampGenerator()
         let first = try generator.next(sampleDate)
-        #expect(throws: UUID.TimestampError.outOfRange) { try generator.next(Date(timeIntervalSince1970: -1)) }
-        #expect(throws: UUID.TimestampError.outOfRange) { try generator.next(Date(timeIntervalSinceReferenceDate: 1e16)) }
-        #expect(throws: UUID.TimestampError.outOfRange) { try generator.next(Date(timeIntervalSinceReferenceDate: .infinity)) }
+        #expect(throws: Timestamp.Error.outOfRange) { try generator.next(Date(timeIntervalSince1970: -1)) }
+        #expect(throws: Timestamp.Error.outOfRange) { try generator.next(Date(timeIntervalSinceReferenceDate: 1e16)) }
+        #expect(throws: Timestamp.Error.outOfRange) { try generator.next(Date(timeIntervalSinceReferenceDate: .infinity)) }
         let second = try generator.next(sampleDate)
         #expect(Date(second) == sampleDate.addingTimeInterval(tick))
         #expect(first.uuidString < second.uuidString)
     }
 
     @Test func timestampErrorsAreHashableAndSendable() {
-        let errors: Set<UUID.TimestampError> = [.outOfRange, .notLosslesslyRepresentable, .outOfRange]
+        let errors: Set<Timestamp.Error> = [.outOfRange, .notLosslesslyRepresentable, .outOfRange]
         #expect(errors.count == 2)
     }
 }

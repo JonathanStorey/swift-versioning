@@ -296,8 +296,21 @@ Applying it to `stored` gives a value that `Settings` decodes the same as
 
 ### Storing a difference
 
-`JSONDifference` is `Codable`, `Hashable` and `Sendable`. It encodes as an
-array of changes, and its `description` is the readable form shown above.
+`JSONDifference` is `Codable`, `Hashable` and `Sendable`. It encodes as a
+JSON Patch (RFC 6902) that any patch library can apply, and its `description`
+is the readable form shown above.
+
+```json
+[{"op": "test", "path": "/theme", "value": "dark", "associatedWith": "theme"},
+ {"op": "add", "path": "/theme", "value": "light", "associatedWith": "theme"}]
+```
+
+A removal is a `test` of the old value, then a `remove` unless the `add` that
+follows replaces it in place. `associatedWith` links a moved or replaced
+value to its partner, and `jsonPath` appears when a key such as `"0"` would
+otherwise read as an index. Patch readers ignore both. Decoding reads these
+patches back, and throws on `replace`, `move`, `copy` or a `remove` without
+its `test`, since a difference must know every value it removes.
 
 ## Merging
 
@@ -452,9 +465,17 @@ let file = data.checksum(using: Digester(encoding: .bytes))        // the plain 
 
 The digester hashes as values arrive, so a large file is never held twice.
 
-`UUID.timestamp` is a time-ordered version 7 UUID that stores its `Date`
-exactly, and `Date(_:)` reads it back. UUIDs made in one process keep their
-creation order, even when the clock repeats a reading or steps backward.
+`Timestamp` is a moment stored as a time-ordered version 7 UUID, which keeps
+its `Date` exactly. `Timestamp()` is now, `Timestamp(date)` stores a date, and
+`date` reads it back. Timestamps made in one process keep their creation
+order, even when the clock repeats a reading or steps backward. It encodes as
+the UUID's text, and decoding rejects any UUID that is not a timestamp.
+
+```swift
+struct Edit: Codable {
+    var timestamp = Timestamp()
+}
+```
 
 ## Requirements
 

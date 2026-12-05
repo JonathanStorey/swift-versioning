@@ -79,7 +79,8 @@ extension JSONSchema {
     ///
     /// - Each `String`, number, `Date`, `Decimal`, `UUID`, `URL` and `Data` is
     ///   unique, and `scalars` holds its path by its JSON. An array's element
-    ///   is at index 0, so the path's `description` reads like `$.stops[0].city`.
+    ///   is at index 0, so the path's `description` reads like `$.stops[0].city`,
+    ///   and a dictionary holds one value, at key `"*"`.
     ///   A fixed-width integer too narrow for its unique number is not listed.
     /// - A `Bool` or a `CaseIterable` enum has too few values to be unique, so
     ///   every `Bool` in `value` is `false` and every enum its first case.
@@ -203,8 +204,10 @@ extension SchemaRecorder {
         if let value = try foundationPlaceholder(type) { return value }
         if let empty = try referencing(type) { return empty }
         if let dictionary = type as? any StringKeyedDictionary.Type {
-            _ = try values().decode(dictionary.valueType)
-            guard let value = dictionary.init() as? T else { preconditionFailure("\(T.self) is the dictionary type") }
+            let element = try values().decode(dictionary.valueType)
+            // A placeholder with unique values holds its one value at `"*"`, where its path says it is.
+            let filled = context.usesUniqueScalars ? dictionary.init(placeholder: element) : dictionary.init()
+            guard let value = filled as? T else { preconditionFailure("\(T.self) is the dictionary type") }
             return value
         }
 
@@ -326,7 +329,7 @@ extension SchemaRecorder {
         case let integer as any FixedWidthInteger: integer.exactly(number)
         case is Date: Date(timeIntervalSinceReferenceDate: Double(number))
         case is Decimal: Decimal(number)
-        case is UUID: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012X", number))
+        case is UUID: UUID(uuidString: String(format: "00000000-0000-7000-8000-%012X", number))  // version 7 at 1970, so `Timestamp` accepts it
         case is URL: URL(fileURLWithPath: "/\(number)")
         case is Data: Data(String(number).utf8)
         default: nil
@@ -438,7 +441,7 @@ private extension SchemaRecorder {
         case is Decimal.Type: return try scalar(.number(format: .decimal), Decimal() as? T)
         case is URL.Type: return try scalar(.string(format: .uriReference), URL(fileURLWithPath: "/") as? T)
         case is Data.Type: return try scalar(.string(format: .base64), Data() as? T)
-        case is UUID.Type: return try scalar(.string(format: .uuid), UUID() as? T)
+        case is UUID.Type: return try scalar(.string(format: .uuid), UUID.timestamp as? T)  // version 7, so `Timestamp` accepts it
         default: return nil
         }
     }
@@ -506,10 +509,16 @@ extension Dictionary: Holder where Key == String {
 private protocol StringKeyedDictionary {
     static var valueType: any Decodable.Type { get }
     init()
+    /// The dictionary holding `value` at `"*"`.
+    init(placeholder value: Any)
 }
 
 extension Dictionary: StringKeyedDictionary where Key == String, Value: Decodable {
     static var valueType: any Decodable.Type { Value.self }
+
+    init(placeholder value: Any) {
+        self = ["*": value as! Value]
+    }
 }
 
 private extension JSONSchema {
