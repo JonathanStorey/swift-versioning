@@ -119,30 +119,30 @@ private protocol FilterExpression {
     var inputKeyPath: AnyKeyPath? { get }
     /// This value as JSON when it is a constant, or `nil`.
     var constant: JSONRepresentation? { get }
-    /// This condition as a filter on `Root`'s JSON, or `nil`.
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter?
+    /// This condition as a filter on the input's JSON, or `nil`.
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter?
 }
 
 extension FilterExpression {
     var inputKeyPath: AnyKeyPath? { nil }
     var constant: JSONRepresentation? { nil }
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? { nil }
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? { nil }
 }
 
 private extension JSONFilter {
     /// A comparison between a stored property and a constant, in either order.
-    static func comparing<Root: Decodable>(_ lhs: Any, _ op: Operator, _ rhs: Any, in root: Root.Type) -> JSONFilter? {
+    static func comparing<Input: Decodable>(_ lhs: Any, _ op: Operator, _ rhs: Any, in input: Input.Type) -> JSONFilter? {
         guard let lhs = lhs as? any FilterExpression, let rhs = rhs as? any FilterExpression else { return nil }
-        if let path = lhs.path(in: root), let constant = rhs.constant { return .comparison(path, op, constant) }
-        if let path = rhs.path(in: root), let constant = lhs.constant { return .comparison(path, op.swapped, constant) }
+        if let path = lhs.path(in: input), let constant = rhs.constant { return .comparison(path, op, constant) }
+        if let path = rhs.path(in: input), let constant = lhs.constant { return .comparison(path, op.swapped, constant) }
         return nil
     }
 }
 
 private extension FilterExpression {
-    /// The path in `Root`'s JSON of the value this reads, or `nil`.
-    func path<Root: Decodable>(in root: Root.Type) -> JSONRepresentation.Path? {
-        guard let keyPath = inputKeyPath as? PartialKeyPath<Root> else { return nil }
+    /// The path in the input's JSON of the value this reads, or `nil`.
+    func path<Input: Decodable>(in input: Input.Type) -> JSONRepresentation.Path? {
+        guard let keyPath = inputKeyPath as? PartialKeyPath<Input> else { return nil }
         return JSONRepresentation.Path(keyPath: keyPath)
     }
 }
@@ -157,8 +157,8 @@ extension PredicateExpressions.KeyPath: FilterExpression {
     }
 
     /// A stored `Bool` read on its own, such as `$0.isPinned`, as `== true`.
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
-        guard Output.self == Bool.self, let path = path(in: root) else { return nil }
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        guard Output.self == Bool.self, let path = path(in: input) else { return nil }
         return .comparison(path, .equal, .bool(true))
     }
 }
@@ -170,25 +170,25 @@ extension PredicateExpressions.Value: FilterExpression {
         return try? JSONRepresentation(value)
     }
 
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
         (value as? Bool).map(JSONFilter.constant)
     }
 }
 
 extension PredicateExpressions.Equal: FilterExpression {
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
-        .comparing(lhs, .equal, rhs, in: root)
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        .comparing(lhs, .equal, rhs, in: input)
     }
 }
 
 extension PredicateExpressions.NotEqual: FilterExpression {
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
-        .comparing(lhs, .notEqual, rhs, in: root)
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        .comparing(lhs, .notEqual, rhs, in: input)
     }
 }
 
 extension PredicateExpressions.Comparison: FilterExpression {
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
         let op: JSONFilter.Operator
         switch self.op {
         case .lessThan: op = .less
@@ -197,28 +197,28 @@ extension PredicateExpressions.Comparison: FilterExpression {
         case .greaterThanOrEqual: op = .greaterOrEqual
         @unknown default: return nil
         }
-        return .comparing(lhs, op, rhs, in: root)
+        return .comparing(lhs, op, rhs, in: input)
     }
 }
 
 extension PredicateExpressions.Conjunction: FilterExpression {
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
-        guard let lhs = (lhs as? any FilterExpression)?.filter(for: root),
-              let rhs = (rhs as? any FilterExpression)?.filter(for: root) else { return nil }
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        guard let lhs = (lhs as? any FilterExpression)?.filter(for: input),
+              let rhs = (rhs as? any FilterExpression)?.filter(for: input) else { return nil }
         return .and(lhs, rhs)
     }
 }
 
 extension PredicateExpressions.Disjunction: FilterExpression {
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
-        guard let lhs = (lhs as? any FilterExpression)?.filter(for: root),
-              let rhs = (rhs as? any FilterExpression)?.filter(for: root) else { return nil }
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        guard let lhs = (lhs as? any FilterExpression)?.filter(for: input),
+              let rhs = (rhs as? any FilterExpression)?.filter(for: input) else { return nil }
         return .or(lhs, rhs)
     }
 }
 
 extension PredicateExpressions.Negation: FilterExpression {
-    func filter<Root: Decodable>(for root: Root.Type) -> JSONFilter? {
-        (wrapped as? any FilterExpression)?.filter(for: root).map(JSONFilter.not)
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        (wrapped as? any FilterExpression)?.filter(for: input).map(JSONFilter.not)
     }
 }
