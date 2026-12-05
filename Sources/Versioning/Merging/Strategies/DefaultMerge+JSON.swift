@@ -288,7 +288,7 @@ private extension [JSONRepresentation] {
     }
 }
 
-private extension JSONSchema {
+extension JSONSchema {
     /// The schema of the value at `path`, or `nil` when the schema does not describe it.
     func schema(at path: JSONRepresentation.Path) -> JSONSchema? {
         var current: JSONSchema? = self

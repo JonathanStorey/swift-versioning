@@ -313,3 +313,96 @@ private extension Substring.UnicodeScalarView {
         return UInt32(String(Substring(hex)), radix: 16)
     }
 }
+
+// MARK: - Key paths
+
+extension JSONRepresentation.Path {
+    /// The path in `Root`'s JSON of the value `keyPath` reads, such as
+    /// `$.address.city` for `\Note.address.city`, or `nil` when `Root` does
+    /// not store it, such as a computed property.
+    ///
+    /// It decodes ``JSONSchema/placeholder(for:)``, whose values can be told
+    /// apart, reads `keyPath` on it and finds where that value sits, so custom
+    /// `CodingKeys` are respected. A struct, array or dictionary is found
+    /// through any value inside it, and a `Bool` or `CaseIterable` enum
+    /// through the copy in which only it changes. The path is kept only when
+    /// the schema there accepts the same values as the type `keyPath` reads.
+    ///
+    /// ```swift
+    /// JSONRepresentation.Path(\Note.title)          // $.title
+    /// JSONRepresentation.Path(\Note.stops[0].city)  // $.stops[0].city
+    /// JSONRepresentation.Path(\Note.wordCount)      // nil, computed
+    /// ```
+    ///
+    /// A computed property that returns a stored value unchanged finds that
+    /// value's path. A stored value that cannot be told apart, such as one
+    /// whose type rejects its placeholder, gives `nil`.
+    public init?<Root: Decodable>(_ keyPath: PartialKeyPath<Root>) {
+        guard let recorded = try? JSONSchema.placeholder(for: Root.self),
+              let json = JSONRepresentation(reading: keyPath, on: recorded.value) else { return nil }
+        let leaves = json.leaves
+
+        // A unique value inside, wherever it sits, gives the path above it.
+        var found = leaves.lazy.compactMap { leaf in recorded.scalars[leaf.value]?.removing(suffix: leaf.path) }.first
+        // Otherwise, the copy that changes this value gives the path of what changed.
+        if found == nil {
+            found = recorded.flags.lazy.compactMap { flag -> Self? in
+                guard let flipped = JSONRepresentation(reading: keyPath, on: flag.value), flipped != json,
+                      let changed = leaves.first(where: { flipped[$0.path] != $0.value }) else { return nil }
+                return flag.path.removing(suffix: changed.path)
+            }.first
+        }
+        guard let found else { return nil }
+
+        // The schema at the path must describe what the key path reads.
+        if let type = type(of: recorded.value[keyPath: keyPath]) as? any Decodable.Type,
+           let expected = try? JSONSchema(for: type),
+           let stored = try? JSONSchema(for: Root.self).schema(at: found),
+           !stored.unwrapped.isCompatible(with: expected.unwrapped) {
+            return nil
+        }
+        self = found
+    }
+}
+
+private extension JSONRepresentation.Path {
+    /// The path with `suffix` taken off its end, or `nil` when it does not end
+    /// with it. A placeholder's dictionary key `"*"` matches any key.
+    func removing(suffix: Self) -> Self? {
+        guard count >= suffix.count else { return nil }
+        let tail = self[(endIndex - suffix.count)...]
+        let matches = zip(tail, suffix).allSatisfy { mine, theirs in
+            mine == theirs || (mine == .key("*") && theirs.intValue == nil)
+        }
+        return matches ? Self(dropLast(suffix.count)) : nil
+    }
+}
+
+private extension JSONRepresentation {
+    /// The JSON of the value `keyPath` reads on `root`, or `nil` when it does not encode.
+    init?<Root>(reading keyPath: PartialKeyPath<Root>, on root: Root) {
+        guard let value = root[keyPath: keyPath] as? any Encodable, let json = try? JSONRepresentation(value) else { return nil }
+        self = json
+    }
+
+    /// Every scalar inside, with its path from here.
+    var leaves: [(path: Path, value: JSONRepresentation)] {
+        let children: [(segment: Path.Segment, value: JSONRepresentation)] = switch self {
+        case .object(let pairs): pairs.map { (segment: .key($0.key), value: $0.value) }
+        case .array(let elements): elements.enumerated().map { (segment: .index($0.offset), value: $0.element) }
+        default: []
+        }
+        guard isContainer else { return [(path: Path(), value: self)] }
+        return children.flatMap { child in
+            child.value.leaves.map { leaf in (path: Path([child.segment] + Array(leaf.path)), value: leaf.value) }
+        }
+    }
+
+    /// Whether this is an object or an array.
+    var isContainer: Bool {
+        switch self {
+        case .object, .array: true
+        default: false
+        }
+    }
+}

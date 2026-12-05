@@ -1,0 +1,83 @@
+import Foundation
+import Testing
+@testable import Versioning
+
+private struct Address: Codable {
+    var city: String
+    var zip: Int?
+    var isHome: Bool
+}
+
+private enum Mood: String, Codable, CaseIterable {
+    case calm, busy
+}
+
+private enum Only: String, Codable, CaseIterable {
+    case one
+}
+
+private struct Note: Codable {
+    var id: UUID
+    var title: String
+    var isPinned: Bool
+    var isArchived: Bool
+    var mood: Mood
+    var only: Only
+    var address: Address
+    var stops: [Address]
+    var tags: [String]
+    var counts: [String: Int]
+    var flags: [Bool]
+
+    var wordCount: Int { title.split(separator: " ").count }
+    var heading: String { title }
+
+    enum CodingKeys: String, CodingKey {
+        case id, isPinned, isArchived, mood, only, address, stops, tags, counts, flags
+        case title = "name"
+    }
+}
+
+/// `JSONRepresentation.Path(_:)` finds where a key path's value is stored.
+struct PathKeyPathTests {
+    func path(_ keyPath: PartialKeyPath<Note>) -> String? {
+        JSONRepresentation.Path(keyPath)?.description
+    }
+
+    @Test func scalarsFollowTheirCodingKeys() {
+        #expect(path(\.id) == "$.id")
+        #expect(path(\.title) == "$.name", "The path follows CodingKeys.")
+        #expect(path(\.address.city) == "$.address.city")
+        #expect(path(\.address.zip) == "$.address.zip")
+        #expect(path(\.stops[0].city) == "$.stops[0].city")
+    }
+
+    @Test func boolsAndEnumsAreFoundByFlipping() {
+        #expect(path(\.isPinned) == "$.isPinned")
+        #expect(path(\.isArchived) == "$.isArchived", "Two Bools are told apart.")
+        #expect(path(\.address.isHome) == "$.address.isHome")
+        #expect(path(\.mood) == "$.mood")
+    }
+
+    @Test func containersAreFoundThroughWhatTheyHold() {
+        #expect(path(\.address) == "$.address")
+        #expect(path(\.stops) == "$.stops")
+        #expect(path(\.tags) == "$.tags")
+        #expect(path(\.counts) == "$.counts")
+        #expect(path(\.flags) == "$.flags", "An array of Bools is found by flipping its element.")
+        #expect(path(\.self) == "$")
+    }
+
+    @Test func computedPropertiesHaveNoPath() {
+        #expect(path(\.wordCount) == nil)
+        #expect(path(\.title.count) == nil)
+    }
+
+    @Test func aComputedPropertyReturningAStoredOneFindsIt() {
+        #expect(path(\.heading) == "$.name")
+    }
+
+    @Test func aValueThatCannotBeToldApartHasNoPath() {
+        #expect(path(\.only) == nil, "An enum with one case never changes.")
+    }
+}
