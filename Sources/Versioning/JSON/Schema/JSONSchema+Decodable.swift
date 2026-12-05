@@ -329,7 +329,7 @@ extension SchemaRecorder {
         case let integer as any FixedWidthInteger: integer.exactly(number)
         case is Date: Date(timeIntervalSinceReferenceDate: Double(number))
         case is Decimal: Decimal(number)
-        case is UUID: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012X", number))
+        case is UUID: UUID(uuidString: String(format: "00000000-0000-7000-8000-%012X", number))  // version 7 at 1970, so `Timestamp` accepts it
         case is URL: URL(fileURLWithPath: "/\(number)")
         case is Data: Data(String(number).utf8)
         default: nil
@@ -441,7 +441,7 @@ private extension SchemaRecorder {
         case is Decimal.Type: return try scalar(.number(format: .decimal), Decimal() as? T)
         case is URL.Type: return try scalar(.string(format: .uriReference), URL(fileURLWithPath: "/") as? T)
         case is Data.Type: return try scalar(.string(format: .base64), Data() as? T)
-        case is UUID.Type: return try scalar(.string(format: .uuid), UUID() as? T)
+        case is UUID.Type: return try scalar(.string(format: .uuid), UUID.timestamp as? T)  // version 7, so `Timestamp` accepts it
         default: return nil
         }
     }

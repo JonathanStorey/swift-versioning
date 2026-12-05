@@ -465,9 +465,17 @@ let file = data.checksum(using: Digester(encoding: .bytes))        // the plain 
 
 The digester hashes as values arrive, so a large file is never held twice.
 
-`UUID.timestamp` is a time-ordered version 7 UUID that stores its `Date`
-exactly, and `Date(_:)` reads it back. UUIDs made in one process keep their
-creation order, even when the clock repeats a reading or steps backward.
+`Timestamp` is a moment stored as a time-ordered version 7 UUID, which keeps
+its `Date` exactly. `Timestamp()` is now, `Timestamp(date)` stores a date, and
+`date` reads it back. Timestamps made in one process keep their creation
+order, even when the clock repeats a reading or steps backward. It encodes as
+the UUID's text, and decoding rejects any UUID that is not a timestamp.
+
+```swift
+struct Edit: Codable {
+    var timestamp = Timestamp()
+}
+```
 
 ## Requirements
 

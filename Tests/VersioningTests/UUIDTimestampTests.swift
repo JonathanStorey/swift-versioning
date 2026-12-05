@@ -28,7 +28,7 @@ struct UUIDTimestampLayoutTests {
 
     @Test("Rejects dates before 1970")
     func rejectsPre1970() {
-        #expect(throws: UUID.TimestampError.outOfRange) {
+        #expect(throws: Timestamp.Error.outOfRange) {
             try UUID.timestamp(Date(timeIntervalSince1970: -1))
         }
     }
@@ -36,7 +36,7 @@ struct UUIDTimestampLayoutTests {
     @Test("Rejects dates finer than one tick")
     func rejectsFinePrecision() {
         // Dates near 2001 carry more precision than 2⁻²³ s.
-        #expect(throws: UUID.TimestampError.notLosslesslyRepresentable) {
+        #expect(throws: Timestamp.Error.notLosslesslyRepresentable) {
             try UUID.timestamp(Date(timeIntervalSinceReferenceDate: 1.000_000_001))
         }
     }

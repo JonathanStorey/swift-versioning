@@ -2,13 +2,6 @@ import Foundation
 import Synchronization
 
 extension UUID {
-    public enum TimestampError: Error, Hashable, Sendable {
-        /// The date is before 1970 or after the 48-bit millisecond field runs out (year 10889).
-        case outOfRange
-        /// The date has precision finer than 2⁻²³ seconds, which only happens before 2018.
-        case notLosslesslyRepresentable
-    }
-
     /// Creates a time-ordered UUID v7 that stores `date` exactly.
     ///
     /// The 122 payload bits are laid out as:
@@ -20,7 +13,7 @@ extension UUID {
     /// UUID's timestamp, it advances by one step of `Date`'s own precision (2⁻²³ s, about
     /// 119 ns, for dates from 2018 to 2035). Otherwise `Date(_:)` returns the identical
     /// `Date` for any date from 2018 onward.
-    public static func timestamp(_ date: Date = .now) throws(TimestampError) -> UUID {
+    static func timestamp(_ date: Date = .now) throws(Timestamp.Error) -> UUID {
         try TimestampGenerator.shared.next(date)
     }
 
@@ -29,7 +22,7 @@ extension UUID {
     /// Same layout and ordering as `timestamp(_:)`, without throwing. If the system clock
     /// reads a date that cannot be stored exactly (before 2018, or before 1970), the UUID
     /// stores the nearest representable date instead.
-    public static var timestamp: UUID {
+    static var timestamp: UUID {
         let now = Date.now
         if let id = try? TimestampGenerator.shared.next(now) {
             return id
@@ -76,7 +69,7 @@ final class TimestampGenerator: Sendable {
         }
 
         /// The date and timestamp one step past this run's stored date.
-        func advanced() throws(UUID.TimestampError) -> (stored: Double, timestamp: UInt64) {
+        func advanced() throws(Timestamp.Error) -> (stored: Double, timestamp: UInt64) {
             // One step is the spacing of `Double` values, but never finer than one tick.
             let stored = stored + max(stored.ulp, 0x1p-23)
             return (stored, try UUID.timestampField(for: Date(timeIntervalSinceReferenceDate: stored)))
@@ -90,9 +83,9 @@ final class TimestampGenerator: Sendable {
 
     private let runs = Mutex(Runs())
 
-    func next(_ date: Date = .now) throws(UUID.TimestampError) -> UUID {
+    func next(_ date: Date = .now) throws(Timestamp.Error) -> UUID {
         let input = try UUID.timestampField(for: date)
-        let timestamp = try runs.withLock { (runs) throws(UUID.TimestampError) -> UInt64 in
+        let timestamp = try runs.withLock { (runs) throws(Timestamp.Error) -> UInt64 in
             var next = (stored: date.timeIntervalSinceReferenceDate, timestamp: input)
             if let recent = runs.recent, recent.contains(next.timestamp) {
                 next = try recent.advanced()
@@ -139,7 +132,7 @@ extension UUID {
     }
 
     /// The 62-bit timestamp for `date`: Unix milliseconds, then the tick index within that millisecond.
-    static func timestampField(for date: Date) throws(TimestampError) -> UInt64 {
+    static func timestampField(for date: Date) throws(Timestamp.Error) -> UInt64 {
         // Work from the reference date in integers. `timeIntervalSince1970` adds the offset
         // in floating point and loses the lowest bit for current dates.
         let interval = date.timeIntervalSinceReferenceDate
