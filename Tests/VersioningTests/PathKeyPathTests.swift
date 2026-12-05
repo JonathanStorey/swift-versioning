@@ -38,10 +38,10 @@ private struct Note: Codable {
     }
 }
 
-/// `JSONRepresentation.Path(_:)` finds where a key path's value is stored.
+/// `JSONRepresentation.Path(keyPath:)` finds where a key path's value is stored.
 struct PathKeyPathTests {
     private func path(_ keyPath: PartialKeyPath<Note>) -> String? {
-        JSONRepresentation.Path(keyPath)?.description
+        JSONRepresentation.Path(keyPath: keyPath)?.description
     }
 
     @Test func scalarsFollowTheirCodingKeys() {

@@ -329,15 +329,15 @@ extension JSONRepresentation.Path {
     /// the schema there accepts the same values as the type `keyPath` reads.
     ///
     /// ```swift
-    /// JSONRepresentation.Path(\Note.title)          // $.title
-    /// JSONRepresentation.Path(\Note.stops[0].city)  // $.stops[0].city
-    /// JSONRepresentation.Path(\Note.wordCount)      // nil, computed
+    /// JSONRepresentation.Path(keyPath: \Note.title)          // $.title
+    /// JSONRepresentation.Path(keyPath: \Note.stops[0].city)  // $.stops[0].city
+    /// JSONRepresentation.Path(keyPath: \Note.wordCount)      // nil, computed
     /// ```
     ///
     /// A computed property that returns a stored value unchanged finds that
     /// value's path. A stored value that cannot be told apart, such as one
     /// whose type rejects its placeholder, gives `nil`.
-    public init?<Root: Decodable>(_ keyPath: PartialKeyPath<Root>) {
+    public init?<Root: Decodable>(keyPath: PartialKeyPath<Root>) {
         guard let recorded = try? JSONSchema.placeholder(for: Root.self),
               let json = JSONRepresentation(reading: keyPath, on: recorded.value) else { return nil }
         let leaves = json.leaves
