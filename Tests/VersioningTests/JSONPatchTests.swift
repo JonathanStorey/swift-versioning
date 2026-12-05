@@ -11,11 +11,11 @@ struct JSONPatchTests {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let text = String(decoding: try encoder.encode(new.difference(from: old).patch), as: UTF8.self)
         #expect(text == """
-            [{"op":"test","path":"/tags/2","value":"z"},\
+            [{"associatedWith":0,"op":"test","path":"/tags/2","value":"z"},\
             {"op":"remove","path":"/tags/2"},\
-            {"op":"test","path":"/rooms/0/name","value":"A"},\
-            {"op":"add","path":"/rooms/0/name","value":"B"},\
-            {"op":"add","path":"/tags/0","value":"z"}]
+            {"associatedWith":"name","op":"test","path":"/rooms/0/name","value":"A"},\
+            {"associatedWith":"name","op":"add","path":"/rooms/0/name","value":"B"},\
+            {"associatedWith":2,"op":"add","path":"/tags/0","value":"z"}]
             """)
     }
 
