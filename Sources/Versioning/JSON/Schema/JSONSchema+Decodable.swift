@@ -27,6 +27,9 @@ extension JSONSchema {
     /// - A ``JSONAnnotatable`` type, such as a property wrapper, records its
     ///   annotations with ``annotated(_:_:)``. Stacked wrappers combine as
     ///   `Set(combining:)` describes, and an invalid combination throws.
+    /// - A type whose `init(from:)` reads nothing records ``any``, since it
+    ///   decodes from any value. Annotated, it records only its annotations,
+    ///   such as `{"x-flag": true}`.
     /// - A `CaseIterable` raw-value enum records its raw values as the only
     ///   allowed values, for example `.string(cases: ["red", "green"])`.
     ///   A raw-value enum whose placeholder (`""` or `0`) is not a case must
@@ -375,7 +378,8 @@ extension SchemaRecorder {
         let base: JSONSchema
         switch kind {
         case .unknown:
-            throw unsupported("Nothing was decoded, so there is no schema to record.")
+            // A type that reads nothing decodes from any value.
+            base = .any
         case .scalar(let schema):
             base = schema
         case .object(let properties, let readsAllKeys):

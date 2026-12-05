@@ -150,6 +150,7 @@ private extension JSONSchema {
     /// and missing or null optional properties.
     func sample(using generator: inout SeededGenerator) -> JSONRepresentation {
         switch self {
+        case .any: return .string("anything")
         case .null: return .null
         case .boolean: return .bool(Bool.random(using: &generator))
         case .integer(let cases, _, _, _): return .number(String(cases?.randomElement(using: &generator) ?? Int64.random(in: -3...3, using: &generator)))

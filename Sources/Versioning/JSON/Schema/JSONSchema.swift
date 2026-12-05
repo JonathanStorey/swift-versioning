@@ -14,6 +14,11 @@
 public indirect enum JSONSchema: Sendable {
     public typealias Properties = [(key: String, value: JSONSchema)]
 
+    /// Any JSON value, written as `{}`, the empty schema. `JSONSchema(for:)`
+    /// records it for a type whose `init(from:)` reads nothing, which
+    /// decodes from any value, such as a marker that only carries
+    /// annotations.
+    case any
     case null
     case boolean
     /// A whole number. `cases` lists the raw values of an `Int` raw-value enum,
@@ -138,7 +143,7 @@ extension JSONSchema {
         case .dictionary(let values): .dictionary(values.untitled)
         case .optional(let wrapped): .optional(wrapped.untitled)
         case .annotated(let schema, let annotations): .annotated(schema.untitled, annotations)
-        case .null, .boolean, .number, .reference: self
+        case .any, .null, .boolean, .number, .reference: self
         }
     }
 
@@ -151,7 +156,7 @@ extension JSONSchema {
         case .set(let items): .set(items.unannotated)
         case .dictionary(let values): .dictionary(values.unannotated)
         case .optional(let wrapped): .optional(wrapped.unannotated)
-        case .null, .boolean, .integer, .number, .string, .reference: self
+        case .any, .null, .boolean, .integer, .number, .string, .reference: self
         }
     }
 
@@ -192,7 +197,7 @@ extension JSONSchema {
 extension JSONSchema: Hashable {
     public static func == (lhs: JSONSchema, rhs: JSONSchema) -> Bool {
         switch (lhs.flattened, rhs.flattened) {
-        case (.null, .null), (.boolean, .boolean): true
+        case (.any, .any), (.null, .null), (.boolean, .boolean): true
         case let (.number(l), .number(r)): l == r
         case let (.integer(l, lMin, lMax, _), .integer(r, rMin, rMax, _)): (l, lMin, lMax) == (r, rMin, rMax)
         case let (.string(l, lFormat, _), .string(r, rFormat, _)): l == r && lFormat == rFormat
@@ -237,6 +242,8 @@ extension JSONSchema: Hashable {
         case .reference(let anchor):
             hasher.combine(10)
             hasher.combine(anchor)
+        case .any:
+            hasher.combine(11)
         case .annotated(let schema, _):
             // `flattened` removes annotations, so this is never reached.
             hasher.combine(schema)

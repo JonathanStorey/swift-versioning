@@ -3,7 +3,7 @@
 /// Every keyword written is one the 2020-12 dialect defines: `type`,
 /// `enum`, `minimum`, `maximum`, `format`, `contentEncoding`, `items`,
 /// `uniqueItems`, `properties`, `required`, `additionalProperties` and
-/// `anyOf`. A whole document, ``json``, also declares the dialect with
+/// `anyOf`. ``any`` is the empty schema, `{}`, which accepts every value. A whole document, ``json``, also declares the dialect with
 /// `"$schema"`.
 ///
 /// An optional property is left out of `required`, matching `JSONEncoder`,
@@ -22,7 +22,8 @@
 /// Annotations are written as the 2020-12 keywords `description`,
 /// `$comment`, `deprecated`, `readOnly` and `writeOnly`, and custom ones with
 /// an `x-` prefix, beside the schema's own keywords. Any schema may carry
-/// them, and they read back as ``annotated(_:_:)``.
+/// them, and they read back as ``annotated(_:_:)``. Annotations on ``any``
+/// are the only keywords of their schema, such as `{"x-flag": true}`.
 extension JSONSchema {
     /// The URI that declares the JSON Schema 2020-12 dialect.
     static let dialect: JSONRepresentation = "https://json-schema.org/draft/2020-12/schema"
@@ -63,7 +64,10 @@ extension JSONSchema {
         let schema: JSONSchema
         let allowedKeys: Set<String>
 
-        if case .string(let target)? = json["$ref"] {
+        if object.isEmpty {
+            schema = .any
+            allowedKeys = []
+        } else if case .string(let target)? = json["$ref"] {
             guard target.hasPrefix("#"), target.count > 1 else { return nil }
             schema = .reference(String(target.dropFirst()))
             allowedKeys = ["$ref"]
@@ -149,6 +153,7 @@ extension JSONSchema {
             return .object(object + annotations.map(\.pair).sorted { $0.key < $1.key })
         }
         switch flattened {
+        case .any: return .object([])
         case .null: return ["type": "null"]
         case .boolean: return ["type": "boolean"]
         case .integer(let cases, let minimum, let maximum, let title):
