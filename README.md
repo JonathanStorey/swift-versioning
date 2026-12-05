@@ -469,7 +469,8 @@ The digester hashes as values arrive, so a large file is never held twice.
 its `Date` exactly. `Timestamp()` is now, `Timestamp(date)` stores a date, and
 `date` reads it back. Timestamps made in one process keep their creation
 order, even when the clock repeats a reading or steps backward. It encodes as
-the UUID's text, and decoding rejects any UUID that is not a timestamp.
+the UUID's text, and decoding rejects any UUID that is not a timestamp. Its
+schema adds `"x-uuid-version": "7"` beside `"format": "uuid"`.
 
 ```swift
 struct Edit: Codable {

@@ -74,3 +74,9 @@ public struct Timestamp: RawRepresentable, Hashable, Comparable, Codable, Sendab
         try container.encode(rawValue)
     }
 }
+
+/// A timestamp's schema says it holds a version 7 UUID, which `format: uuid`
+/// alone does not: `{"type": "string", "format": "uuid", "x-uuid-version": "7"}`.
+extension Timestamp: JSONAnnotatable {
+    public static var annotations: Set<JSONAnnotation> { [.keyword("uuid-version", values: ["7"])] }
+}
