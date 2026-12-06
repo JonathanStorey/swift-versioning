@@ -33,8 +33,11 @@ public indirect enum JSONFilter: Hashable, Sendable {
 extension JSONFilter {
     /// `predicate` as a filter on `Root`'s JSON, or `nil` when it uses
     /// anything other than `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`,
-    /// stored properties and constants, or compares two properties. A stored
-    /// `Bool` on its own reads as `== true`.
+    /// stored properties, constants and a constant list's `contains`, or
+    /// compares two properties. A stored `Bool` on its own reads as `== true`,
+    /// and `ids.contains($0.id)` as an `||` of `==`, `false` when `ids` is empty.
+    /// A computed property gives `nil` unless it returns a stored value
+    /// unchanged, so the filter is never a different condition.
     ///
     /// ```swift
     /// JSONFilter(#Predicate<Note> { $0.title == "A" && $0.rank > 2 })   // (@.name == "A" && @.rank > 2)
@@ -48,8 +51,11 @@ extension JSONFilter {
     }
 
     /// Whether `value` meets this condition. Equal numbers are equal whatever
-    /// their text, numbers order by value and strings by their characters, and
-    /// any other ordering is `false`.
+    /// their text, and numbers order by value, integers exactly. Strings
+    /// compare and order by their Unicode scalars, as SQLite compares their
+    /// UTF-8 bytes, so `"é"` written as one scalar and as `"e"` with a combining
+    /// accent differ, though Swift's `==` calls them equal. Any other ordering
+    /// is `false`.
     public func matches(_ value: JSONRepresentation) -> Bool {
         switch self {
         case let .comparison(path, op, constant): op.compares(value[path] ?? .null, with: constant)
@@ -77,25 +83,32 @@ extension JSONFilter: CustomStringConvertible {
 private extension JSONFilter.Operator {
     /// `lhs` related to `rhs` by this operator.
     func compares(_ lhs: JSONRepresentation, with rhs: JSONRepresentation) -> Bool {
-        switch self {
-        case .equal: return lhs.isEquivalent(to: rhs)
-        case .notEqual: return !lhs.isEquivalent(to: rhs)
-        default: break
-        }
         let order: ComparisonResult
-        if let l = lhs.doubleValue, let r = rhs.doubleValue {
+        if let l = lhs.int64Value, let r = rhs.int64Value {
+            order = l < r ? .orderedAscending : l > r ? .orderedDescending : .orderedSame
+        } else if let l = lhs.numberText?.jsonNumberValue, let r = rhs.numberText?.jsonNumberValue {
+            order = l < r ? .orderedAscending : l > r ? .orderedDescending : .orderedSame
+        } else if let l = lhs.doubleValue, let r = rhs.doubleValue {
+            // Beyond `Decimal`'s exponent range.
             order = l < r ? .orderedAscending : l > r ? .orderedDescending : .orderedSame
         } else if case .string(let l) = lhs, case .string(let r) = rhs {
-            order = l < r ? .orderedAscending : l > r ? .orderedDescending : .orderedSame
+            // By scalar, which is UTF-8 byte order, not by `String`'s `<` and `==`, which normalize first.
+            order = l.unicodeScalars.elementsEqual(r.unicodeScalars) ? .orderedSame
+                : l.unicodeScalars.lexicographicallyPrecedes(r.unicodeScalars) ? .orderedAscending : .orderedDescending
         } else {
-            return false
+            switch self {
+            case .equal: return lhs.isEquivalent(to: rhs)
+            case .notEqual: return !lhs.isEquivalent(to: rhs)
+            default: return false
+            }
         }
         return switch self {
+        case .equal: order == .orderedSame
+        case .notEqual: order != .orderedSame
         case .less: order == .orderedAscending
         case .lessOrEqual: order != .orderedDescending
         case .greater: order == .orderedDescending
         case .greaterOrEqual: order != .orderedAscending
-        case .equal, .notEqual: false
         }
     }
 
@@ -227,5 +240,15 @@ extension PredicateExpressions.Disjunction: FilterExpression {
 extension PredicateExpressions.Negation: FilterExpression {
     func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
         (wrapped as? any FilterExpression)?.filter(for: input).map(JSONFilter.not)
+    }
+}
+
+extension PredicateExpressions.SequenceContains: FilterExpression {
+    /// A constant list holding a stored property, such as `ids.contains($0.id)`.
+    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+        guard case .array(let constants)? = (sequence as? any FilterExpression)?.constant,
+              let path = (element as? any FilterExpression)?.path(in: input) else { return nil }
+        guard let first = constants.first else { return .constant(false) }
+        return constants.dropFirst().reduce(JSONFilter.comparison(path, .equal, first)) { JSONFilter.or($0, .comparison(path, .equal, $1)) }
     }
 }

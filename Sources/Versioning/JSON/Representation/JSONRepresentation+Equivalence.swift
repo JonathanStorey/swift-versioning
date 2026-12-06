@@ -51,7 +51,7 @@ extension JSONRepresentation {
     }
 }
 
-private extension String {
+extension String {
     /// The exact value of valid JSON number text, or `nil`. `Decimal` holds
     /// 38 significant digits, so longer numbers compare after rounding.
     var jsonNumberValue: Decimal? {
