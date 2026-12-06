@@ -78,7 +78,8 @@ extension JSONSchema {
     /// ```
     ///
     /// - Each `String`, number, `Date`, `Decimal`, `UUID`, `URL` and `Data` is
-    ///   unique, and `scalars` holds its path by its JSON. An array's element
+    ///   unique, and `scalars` holds its path by its JSON. A `String` is in
+    ///   mixed case, such as `"uNIQUE1"`, so changing its case changes it. An array's element
     ///   is at index 0, so the path's `description` reads like `$.stops[0].city`,
     ///   and a dictionary holds one value, at key `"*"`.
     ///   A fixed-width integer too narrow for its unique number is not listed.
@@ -323,7 +324,7 @@ extension SchemaRecorder {
         context.uniqueCount += 1
         let number = context.uniqueCount
         let value: Any? = switch placeholder {
-        case is String: String(number)
+        case is String: "uNIQUE\(number)"  // Mixed case, so a computed `uppercased()` or `lowercased()` changes it.
         case is Double: Double(number)
         case is Float: Float(number)
         case let integer as any FixedWidthInteger: integer.exactly(number)
