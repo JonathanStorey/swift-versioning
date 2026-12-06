@@ -22,8 +22,8 @@ private struct Slug: Codable {
 
     init(from decoder: any Decoder) throws {
         text = try decoder.singleValueContainer().decode(String.self)
-        guard text.isEmpty || text.first?.isLetter == true else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "A slug starts with a letter."))
+        guard text == text.lowercased() else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "A slug is lowercase."))
         }
     }
 }
