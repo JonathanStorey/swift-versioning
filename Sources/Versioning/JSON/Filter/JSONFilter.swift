@@ -17,6 +17,9 @@ public indirect enum JSONFilter: Hashable, Sendable {
     case or(JSONFilter, JSONFilter)
     /// The opposite condition.
     case not(JSONFilter)
+    /// Some element of the list at the path meets the filter, whose paths
+    /// start at that element, so `$` is the element itself.
+    case contains(JSONRepresentation.Path, JSONFilter)
     /// Always `true` or always `false`.
     case constant(Bool)
 
@@ -34,20 +37,25 @@ public indirect enum JSONFilter: Hashable, Sendable {
 extension JSONFilter {
     /// `predicate` as a filter on `Root`'s JSON, or `nil` when it uses
     /// anything other than `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`,
-    /// stored properties, constants and a constant list's `contains`, or
+    /// stored properties, optional chaining, constants and `contains`, or
     /// compares two properties. A stored `Bool` on its own reads as `== true`,
     /// and `ids.contains($0.id)` as an `||` of `==`, `false` when `ids` is empty.
+    /// A stored list's `contains(_:)` and `contains(where:)` read as
+    /// ``contains(_:_:)``, whose condition may read only the element.
     /// A computed property gives `nil` unless it returns a stored value
     /// unchanged, so the filter is never a different condition.
     ///
     /// ```swift
-    /// JSONFilter(#Predicate<Note> { $0.title == "A" && $0.rank > 2 })   // (@.name == "A" && @.rank > 2)
+    /// JSONFilter(#Predicate<Note> { $0.title == "A" && $0.rank > 2 })      // (@.name == "A" && @.rank > 2)
+    /// JSONFilter(#Predicate<Note> { $0.stops.contains { $0.isOpen } })     // @.stops[?@.isOpen == true]
+    /// JSONFilter(#Predicate<Note> { $0.address?.city == "Austin" })        // @.address.city == "Austin"
     /// ```
     ///
     /// Each key path becomes a path with `JSONRepresentation.Path(keyPath:)`,
     /// so custom `CodingKeys` are respected.
     public init?<Root: Decodable>(_ predicate: Predicate<Root>) {
-        guard let filter = (predicate.expression as? any FilterExpression)?.filter(for: Root.self) else { return nil }
+        let variables: [PredicateExpressions.VariableID: AnyKeyPath] = [predicate.variable.key: \Root.self]
+        guard let filter = (predicate.expression as? any FilterExpression)?.filter(for: Root.self, in: variables) else { return nil }
         self = filter
     }
 }
@@ -61,6 +69,7 @@ extension JSONFilter: CustomStringConvertible {
         case let .not(filter):
             if case .comparison = filter { "!(\(filter))" } else { "!\(filter)" }
         case let .constant(result): result ? "true" : "false"
+        case let .contains(path, filter): "@" + path.description.dropFirst() + "[?\(filter)]"
         }
     }
 }
@@ -81,52 +90,96 @@ private extension JSONFilter.Operator {
 // MARK: - Predicate expressions
 
 /// A part of a Foundation predicate that this file can read.
+///
+/// `variables` holds the key path from the predicate's input to each variable's value: `\Root.self` for the
+/// predicate's own, and `\Root.stops[0]` for the element a `contains(where:)` on `stops` tests.
 private protocol FilterExpression {
     /// The key path from the predicate's input to the value this reads, or `nil`.
-    var inputKeyPath: AnyKeyPath? { get }
+    func keyPath(in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> AnyKeyPath?
     /// This value as JSON when it is a constant, or `nil`.
     var constant: JSONRepresentation? { get }
     /// This condition as a filter on the input's JSON, or `nil`.
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter?
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter?
 }
 
 extension FilterExpression {
-    var inputKeyPath: AnyKeyPath? { nil }
+    func keyPath(in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> AnyKeyPath? { nil }
     var constant: JSONRepresentation? { nil }
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? { nil }
-}
-
-private extension JSONFilter {
-    /// A comparison between a stored property and a constant, in either order.
-    static func comparing<Input: Decodable>(_ lhs: Any, _ op: Operator, _ rhs: Any, in input: Input.Type) -> JSONFilter? {
-        guard let lhs = lhs as? any FilterExpression, let rhs = rhs as? any FilterExpression else { return nil }
-        if let path = lhs.path(in: input), let constant = rhs.constant { return .comparison(path, op, constant) }
-        if let path = rhs.path(in: input), let constant = lhs.constant { return .comparison(path, op.swapped, constant) }
-        return nil
-    }
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? { nil }
 }
 
 private extension FilterExpression {
     /// The path in the input's JSON of the value this reads, or `nil`.
-    func path<Input: Decodable>(in input: Input.Type) -> JSONRepresentation.Path? {
-        guard let keyPath = inputKeyPath as? PartialKeyPath<Input> else { return nil }
+    func path<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONRepresentation.Path? {
+        guard let keyPath = keyPath(in: variables) as? PartialKeyPath<Input> else { return nil }
         return JSONRepresentation.Path(keyPath: keyPath)
     }
 }
 
+private extension JSONFilter {
+    /// A comparison between a stored property and a constant, in either order.
+    static func comparing<Input: Decodable>(_ lhs: Any, _ op: Operator, _ rhs: Any, for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard let lhs = lhs as? any FilterExpression, let rhs = rhs as? any FilterExpression else { return nil }
+        if let path = lhs.path(for: input, in: variables), let constant = rhs.constant { return .comparison(path, op, constant) }
+        if let path = rhs.path(for: input, in: variables), let constant = lhs.constant { return .comparison(path, op.swapped, constant) }
+        return nil
+    }
+
+    /// This filter with every path made relative to `prefix`, or `nil` when one lies outside it, as a condition on a
+    /// list's element that also reads the value holding the list does.
+    func relative(to prefix: JSONRepresentation.Path) -> JSONFilter? {
+        switch self {
+        case let .comparison(path, op, constant):
+            guard path.starts(with: prefix) else { return nil }
+            return .comparison(JSONRepresentation.Path(path.dropFirst(prefix.count)), op, constant)
+        case let .contains(path, filter):
+            guard path.starts(with: prefix) else { return nil }
+            return .contains(JSONRepresentation.Path(path.dropFirst(prefix.count)), filter)
+        case let .and(lhs, rhs):
+            guard let lhs = lhs.relative(to: prefix), let rhs = rhs.relative(to: prefix) else { return nil }
+            return .and(lhs, rhs)
+        case let .or(lhs, rhs):
+            guard let lhs = lhs.relative(to: prefix), let rhs = rhs.relative(to: prefix) else { return nil }
+            return .or(lhs, rhs)
+        case let .not(filter):
+            return filter.relative(to: prefix).map(JSONFilter.not)
+        case .constant:
+            return self
+        }
+    }
+}
+
+private extension Optional {
+    /// The value `keyPath` reads on the wrapped value, or `nil` when there is none, so a key path can chain through an
+    /// optional as `?.` does when the next key path is only known at runtime.
+    subscript(chaining keyPath: PartialKeyPath<Wrapped>) -> Any? {
+        map { $0[keyPath: keyPath] }
+    }
+}
+
 extension PredicateExpressions.Variable: FilterExpression {
-    var inputKeyPath: AnyKeyPath? { \Output.self }
+    func keyPath(in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> AnyKeyPath? { variables[key] }
 }
 
 extension PredicateExpressions.KeyPath: FilterExpression {
-    var inputKeyPath: AnyKeyPath? {
-        (root as? any FilterExpression)?.inputKeyPath?.appending(path: keyPath)
+    func keyPath(in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> AnyKeyPath? {
+        (root as? any FilterExpression)?.keyPath(in: variables)?.appending(path: keyPath)
     }
 
     /// A stored `Bool` read on its own, such as `$0.isPinned`, as `== true`.
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        guard Output.self == Bool.self, let path = path(in: input) else { return nil }
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard Output.self == Bool.self, let path = path(for: input, in: variables) else { return nil }
         return .comparison(path, .equal, .bool(true))
+    }
+}
+
+extension PredicateExpressions.OptionalFlatMap: FilterExpression {
+    /// Optional chaining, such as `$0.address?.city`: the key path to `address`, then to `city` when there is one.
+    func keyPath(in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> AnyKeyPath? {
+        guard let wrapped: AnyKeyPath = (wrapped as? any FilterExpression)?.keyPath(in: variables),
+              let transform = (transform as? any FilterExpression)?.keyPath(in: [variable.key: \Wrapped.self]) as? PartialKeyPath<Wrapped>
+        else { return nil }
+        return wrapped.appending(path: \Optional<Wrapped>.[chaining: transform])
     }
 }
 
@@ -140,7 +193,7 @@ extension PredicateExpressions.Value: FilterExpression {
         return try? JSONRepresentation(value)
     }
 
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
         (value as? Bool).map(JSONFilter.constant)
     }
 }
@@ -150,19 +203,19 @@ extension PredicateExpressions.NilLiteral: FilterExpression {
 }
 
 extension PredicateExpressions.Equal: FilterExpression {
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        .comparing(lhs, .equal, rhs, in: input)
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        .comparing(lhs, .equal, rhs, for: input, in: variables)
     }
 }
 
 extension PredicateExpressions.NotEqual: FilterExpression {
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        .comparing(lhs, .notEqual, rhs, in: input)
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        .comparing(lhs, .notEqual, rhs, for: input, in: variables)
     }
 }
 
 extension PredicateExpressions.Comparison: FilterExpression {
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
         let op: JSONFilter.Operator
         switch self.op {
         case .lessThan: op = .less
@@ -171,38 +224,59 @@ extension PredicateExpressions.Comparison: FilterExpression {
         case .greaterThanOrEqual: op = .greaterOrEqual
         @unknown default: return nil
         }
-        return .comparing(lhs, op, rhs, in: input)
+        return .comparing(lhs, op, rhs, for: input, in: variables)
     }
 }
 
 extension PredicateExpressions.Conjunction: FilterExpression {
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        guard let lhs = (lhs as? any FilterExpression)?.filter(for: input),
-              let rhs = (rhs as? any FilterExpression)?.filter(for: input) else { return nil }
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard let lhs = (lhs as? any FilterExpression)?.filter(for: input, in: variables),
+              let rhs = (rhs as? any FilterExpression)?.filter(for: input, in: variables) else { return nil }
         return .and(lhs, rhs)
     }
 }
 
 extension PredicateExpressions.Disjunction: FilterExpression {
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        guard let lhs = (lhs as? any FilterExpression)?.filter(for: input),
-              let rhs = (rhs as? any FilterExpression)?.filter(for: input) else { return nil }
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard let lhs = (lhs as? any FilterExpression)?.filter(for: input, in: variables),
+              let rhs = (rhs as? any FilterExpression)?.filter(for: input, in: variables) else { return nil }
         return .or(lhs, rhs)
     }
 }
 
 extension PredicateExpressions.Negation: FilterExpression {
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        (wrapped as? any FilterExpression)?.filter(for: input).map(JSONFilter.not)
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        (wrapped as? any FilterExpression)?.filter(for: input, in: variables).map(JSONFilter.not)
     }
 }
 
 extension PredicateExpressions.SequenceContains: FilterExpression {
-    /// A constant list holding a stored property, such as `ids.contains($0.id)`.
-    func filter<Input: Decodable>(for input: Input.Type) -> JSONFilter? {
-        guard case .array(let constants)? = (sequence as? any FilterExpression)?.constant,
-              let path = (element as? any FilterExpression)?.path(in: input) else { return nil }
-        guard let first = constants.first else { return .constant(false) }
-        return constants.dropFirst().reduce(JSONFilter.comparison(path, .equal, first)) { JSONFilter.or($0, .comparison(path, .equal, $1)) }
+    /// A constant list holding a stored property, such as `ids.contains($0.id)`, as an `||` of `==`, or a stored list
+    /// holding a constant, such as `$0.labels.contains("A")`.
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        let sequence = sequence as? any FilterExpression, element = element as? any FilterExpression
+        if case .array(let constants)? = sequence?.constant, let path = element?.path(for: input, in: variables) {
+            guard let first = constants.first else { return .constant(false) }
+            return constants.dropFirst().reduce(JSONFilter.comparison(path, .equal, first)) { JSONFilter.or($0, .comparison(path, .equal, $1)) }
+        }
+        if let path = sequence?.path(for: input, in: variables), let constant = element?.constant {
+            return .contains(path, .comparison([], .equal, constant))
+        }
+        return nil
+    }
+}
+
+extension PredicateExpressions.SequenceContainsWhere: FilterExpression {
+    /// A stored list with an element that meets a condition, such as `$0.stops.contains { $0.isOpen }`. The condition
+    /// reads the first element of the input's placeholder, so its paths start at `stops[0]` and are made relative to it.
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard LHS.Output.self == [Element].self,
+              let sequence = sequence as? any FilterExpression,
+              let path = sequence.path(for: input, in: variables),
+              let first: AnyKeyPath = sequence.keyPath(in: variables)?.appending(path: \[Element].[0]),
+              let test = (test as? any FilterExpression)?.filter(for: input, in: variables.merging([variable.key: first]) { $1 }),
+              let condition = test.relative(to: path + [.index(0)])
+        else { return nil }
+        return .contains(path, condition)
     }
 }
