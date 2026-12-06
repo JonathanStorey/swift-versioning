@@ -3,16 +3,28 @@ import Testing
 @testable import Versioning
 
 private struct Card: Codable {
+    struct Stop: Codable {
+        var city: String
+        var isOpen: Bool
+    }
+
+    struct Address: Codable {
+        var city: String
+    }
+
     var title: String
     var rank: Int
     var subtitle: String?
     var isPinned: Bool
+    var labels: [String]
+    var stops: [Stop]
+    var address: Address?
 
     var isUnpinned: Bool { !isPinned }
     var loudTitle: String { title.uppercased() }
 
     enum CodingKeys: String, CodingKey {
-        case rank, subtitle, isPinned
+        case rank, subtitle, isPinned, labels, stops, address
         case title = "name"
     }
 }
@@ -65,6 +77,30 @@ struct JSONFilterTests {
         let none: [Int] = []
         #expect(filter(#Predicate { none.contains($0.rank) }) == "false")
         #expect(filter(#Predicate { !none.contains($0.rank) }) == "!false")
+    }
+
+    @Test func aStoredListContainsAConstant() {
+        #expect(filter(#Predicate { $0.labels.contains("A") }) == #"@.labels[?@ == "A"]"#)
+        #expect(filter(#Predicate { !$0.labels.contains("A") }) == #"!@.labels[?@ == "A"]"#)
+    }
+
+    @Test func anElementMeetsACondition() {
+        #expect(filter(#Predicate { $0.labels.contains { $0 == "A" } }) == #"@.labels[?@ == "A"]"#)
+        #expect(filter(#Predicate { $0.stops.contains { $0.city == "Austin" } }) == #"@.stops[?@.city == "Austin"]"#)
+        #expect(filter(#Predicate { $0.stops.contains { $0.isOpen } }) == "@.stops[?@.isOpen == true]")
+        #expect(filter(#Predicate { $0.stops.contains { $0.isOpen && $0.city != "Austin" } })
+            == #"@.stops[?(@.isOpen == true && @.city != "Austin")]"#)
+        #expect(filter(#Predicate { $0.rank > 2 && $0.stops.contains { $0.isOpen } }) == "(@.rank > 2 && @.stops[?@.isOpen == true])")
+    }
+
+    @Test func anElementConditionReadsOnlyTheElement() {
+        #expect(filter(#Predicate { card in card.stops.contains { stop in stop.isOpen && card.isPinned } }) == nil)
+    }
+
+    @Test func optionalChainingReadsThrough() {
+        #expect(filter(#Predicate { $0.address?.city == "Austin" }) == #"@.address.city == "Austin""#)
+        #expect(filter(#Predicate { $0.address?.city == nil }) == "@.address.city == null")
+        #expect(JSONRepresentation.Path(keyPath: \Card.address?.city)?.description == "$.address.city")
     }
 
     @Test func unsupportedPredicatesGiveNil() {
