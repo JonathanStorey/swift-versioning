@@ -10,8 +10,10 @@ private struct Edit: Codable {
 /// `Timestamp` wraps a time-ordered version 7 UUID.
 struct TimestampTests {
     @Test func storesADateExactly() throws {
-        let timestamp = try Timestamp(sampleDate)
-        #expect(timestamp.date == sampleDate)
+        // A date no other test uses: tests run in parallel, and the shared generator advances a date it has just stored.
+        let date = Date(timeIntervalSinceReferenceDate: 784_000_000.123_456_789)
+        let timestamp = try Timestamp(date)
+        #expect(timestamp.date == date)
         #expect(Timestamp(rawValue: timestamp.rawValue) == timestamp)
     }
 

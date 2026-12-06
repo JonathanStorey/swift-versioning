@@ -337,8 +337,10 @@ extension JSONRepresentation.Path {
     /// ```
     ///
     /// A computed property that returns a stored value unchanged finds that
-    /// value's path. A stored value that cannot be told apart, such as one
-    /// whose type rejects its placeholder, gives `nil`.
+    /// value's path. One that derives a value from stored ones, such as
+    /// `!isPinned` or `isPinned || isArchived`, gives `nil`, so a filter never
+    /// reads it as a different condition. A stored value that cannot be told
+    /// apart, such as one whose type rejects its placeholder, gives `nil`.
     public init?<Root: Decodable>(keyPath: PartialKeyPath<Root>) {
         // Each key path is looked up once, since finding it decodes a placeholder and records a schema.
         if let cached = pathsByKeyPath.withLock({ $0[CachedKeyPath(keyPath)] }) {
@@ -356,17 +358,27 @@ extension JSONRepresentation.Path {
     private static func find<Root: Decodable>(_ keyPath: PartialKeyPath<Root>) -> Self? {
         guard let recorded = try? JSONSchema.placeholder(for: Root.self),
               let json = JSONRepresentation(reading: keyPath, on: recorded.value) else { return nil }
-        let leaves = json.leaves
+        let leaves: [(path: Self, value: JSONRepresentation)] = json.leaves
 
-        // A unique value inside, wherever it sits, gives the path above it.
-        var found = leaves.lazy.compactMap { leaf in recorded.scalars[leaf.value]?.removing(suffix: leaf.path) }.first
-        // Otherwise, the copy that changes this value gives the path of what changed.
-        if found == nil {
-            found = recorded.flags.lazy.compactMap { flag -> Self? in
-                guard let flipped = JSONRepresentation(reading: keyPath, on: flag.value), flipped != json,
-                      let changed = leaves.first(where: { flipped[$0.path] != $0.value }) else { return nil }
-                return flag.path.removing(suffix: changed.path)
-            }.first
+        // Each unique value inside gives the path above it, and they must all give the same one. A computed value
+        // that mixes stored values, or moves one, finds nothing.
+        var found: Self?
+        for leaf in leaves {
+            guard let stored: Self = recorded.scalars[leaf.value] else { continue }
+            guard let above: Self = stored.removing(suffix: leaf.path), found == nil || found == above else { return nil }
+            found = above
+        }
+        // Each copy that changes this value gives the path of what changed, and it must agree too, so
+        // `isPinned || isArchived` finds nothing. A `Bool` must read as stored, `false` here and `true` on the copy, so
+        // `!isPinned` finds nothing rather than the opposite condition, even inside a value found by a unique one.
+        for flag in recorded.flags {
+            guard let flipped = JSONRepresentation(reading: keyPath, on: flag.value), flipped != json else { continue }
+            guard let changed = leaves.first(where: { flipped[$0.path] != $0.value }),
+                  let above: Self = flag.path.removing(suffix: changed.path), found == nil || found == above else { return nil }
+            let was: JSONRepresentation = changed.value, now: JSONRepresentation? = flipped[changed.path]
+            let isBool: Bool = [was, now].contains { $0 == .bool(false) || $0 == .bool(true) }
+            guard !isBool || (was == .bool(false) && now == .bool(true)) else { return nil }
+            found = above
         }
         guard let found else { return nil }
 

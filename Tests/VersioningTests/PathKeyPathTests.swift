@@ -31,6 +31,10 @@ private struct Note: Codable {
 
     var wordCount: Int { title.split(separator: " ").count }
     var heading: String { title }
+    var isUnpinned: Bool { !isPinned }
+    var isEither: Bool { isPinned || isArchived }
+    var isBusy: Bool { mood == .busy }
+    var home: Address { Address(city: address.city, zip: address.zip, isHome: !address.isHome) }
 
     enum CodingKeys: String, CodingKey {
         case id, isPinned, isArchived, mood, only, address, stops, tags, counts, flags
@@ -75,6 +79,13 @@ struct PathKeyPathTests {
 
     @Test func aComputedPropertyReturningAStoredOneFindsIt() {
         #expect(path(\.heading) == "$.name")
+    }
+
+    @Test func aValueDerivedFromStoredOnesHasNoPath() {
+        #expect(path(\.isUnpinned) == nil, "Its opposite is stored, so it must not find $.isPinned.")
+        #expect(path(\.isEither) == nil, "Two stored values change it, so neither path is its own.")
+        #expect(path(\.isBusy) == nil, "It changes with $.mood, but a Bool is not stored there.")
+        #expect(path(\.home) == nil, "One value inside is stored, another is its opposite.")
     }
 
     @Test func aValueThatCannotBeToldApartHasNoPath() {
