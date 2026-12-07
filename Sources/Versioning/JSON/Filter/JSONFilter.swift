@@ -269,11 +269,16 @@ extension PredicateExpressions.SequenceContains: FilterExpression {
 extension PredicateExpressions.SequenceContainsWhere: FilterExpression {
     /// A stored list with an element that meets a condition, such as `$0.stops.contains { $0.isOpen }`. The condition
     /// reads the first element of the input's placeholder, so its paths start at `stops[0]` and are made relative to it.
+    ///
+    /// The list is any `RandomAccessCollection` that encodes as a JSON array in its own order, such as an `Array` or a
+    /// collection wrapping one. A `Set` has no order to read the first element by, so it has no filter.
     func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
-        guard LHS.Output.self == [Element].self,
+        /// The key path to a non-empty collection's first element, as a placeholder always holds one.
+        func firstElement<List: RandomAccessCollection>(of list: List.Type) -> AnyKeyPath { \List.first! }
+        guard let list = LHS.Output.self as? any RandomAccessCollection.Type,
               let sequence = sequence as? any FilterExpression,
               let path = sequence.path(for: input, in: variables),
-              let first: AnyKeyPath = sequence.keyPath(in: variables)?.appending(path: \[Element].[0]),
+              let first: AnyKeyPath = sequence.keyPath(in: variables)?.appending(path: firstElement(of: list)),
               let test = (test as? any FilterExpression)?.filter(for: input, in: variables.merging([variable.key: first]) { $1 }),
               let condition = test.relative(to: path + [.index(0)])
         else { return nil }

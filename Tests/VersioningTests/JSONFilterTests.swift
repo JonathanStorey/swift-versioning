@@ -29,6 +29,29 @@ private struct Card: Codable {
     }
 }
 
+/// A trip whose stops are a collection wrapping an array, and whose cities are a set.
+private struct Trip: Codable {
+    /// Stops in order, encoded as a plain array.
+    struct Stops: RandomAccessCollection, Codable {
+        var elements: [Card.Stop]
+        var startIndex: Int { elements.startIndex }
+        var endIndex: Int { elements.endIndex }
+        subscript(position: Int) -> Card.Stop { elements[position] }
+
+        init(from decoder: any Decoder) throws {
+            elements = try decoder.singleValueContainer().decode([Card.Stop].self)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(elements)
+        }
+    }
+
+    var stops: Stops
+    var cities: Set<String>
+}
+
 /// `JSONFilter.init(_:)` translates a Foundation predicate into a filter on stored JSON.
 struct JSONFilterTests {
     private func filter(_ predicate: Predicate<Card>) -> String? {
@@ -91,6 +114,11 @@ struct JSONFilterTests {
         #expect(filter(#Predicate { $0.stops.contains { $0.isOpen && $0.city != "Austin" } })
             == #"@.stops[?(@.isOpen == true && @.city != "Austin")]"#)
         #expect(filter(#Predicate { $0.rank > 2 && $0.stops.contains { $0.isOpen } }) == "(@.rank > 2 && @.stops[?@.isOpen == true])")
+    }
+
+    @Test func anElementOfAnyOrderedCollectionMeetsACondition() {
+        #expect(JSONFilter(#Predicate<Trip> { $0.stops.contains { $0.isOpen } })?.description == "@.stops[?@.isOpen == true]")
+        #expect(JSONFilter(#Predicate<Trip> { $0.cities.contains { $0 == "Austin" } }) == nil, "A set has no first element.")
     }
 
     @Test func anElementConditionReadsOnlyTheElement() {
