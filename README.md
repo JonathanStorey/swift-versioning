@@ -333,14 +333,16 @@ tags.applying(difference)                // ids 2, 3, 1
 edited.applying(difference.inverse())    // ids 1, 2, 3
 ```
 
-`Array`, `ArraySlice`, `ContiguousArray`, `String`, `Substring` and `Data`
-conform with no code of their own, since the standard library already gives
-any bidirectional, range-replaceable collection both methods. Elements that
-are `Equatable` also get `difference(from:)` with no closure.
+`Array` conforms with no code of its own, since the standard library already
+gives any bidirectional, range-replaceable collection both methods, so any
+such collection can conform with an empty extension. Elements that are
+`Equatable` also get `difference(from:)` with no closure.
 
-`Optional` conforms as zero or one element. A removal makes it `nil` and an
-insertion sets the wrapped value, so a replacement is a removal and an
-insertion, and its `applying(_:)` never returns `nil`:
+`Optional` conforms as zero or one element. Its offsets carry no meaning, so
+applying ignores them: a removal makes it `nil` and an insertion sets the
+wrapped value, a replacement is a removal and an insertion, and its
+`applying(_:)` never returns `nil`. Any value without an order can conform the
+same way:
 
 ```swift
 let old: Folder? = inbox

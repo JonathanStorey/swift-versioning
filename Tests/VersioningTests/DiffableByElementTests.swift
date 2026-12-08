@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import Versioning
 
@@ -36,14 +35,6 @@ private func checkedDifference<Value: DiffableByElement>(
         let new: [Int] = [3, 1, 4]
         #expect(viaProtocol(new, from: old) == new.difference(from: old))
         #expect(old.applying(viaProtocol(new, from: old)) == new)
-    }
-
-    @Test func textAndBytesDiffAndApply() {
-        checkedDifference(from: "kitten", to: "sitting", by: ==) { $0 == $1 }
-        checkedDifference(from: "a kitten".dropFirst(2), to: "a mitten".dropFirst(2), by: ==) { $0 == $1 }
-        checkedDifference(from: Data([1, 2, 3]), to: Data([3, 2, 4]), by: ==) { $0 == $1 }
-        checkedDifference(from: ContiguousArray([1, 2]), to: [2], by: ==) { $0 == $1 }
-        checkedDifference(from: [1, 2, 3][1...], to: [0, 2][1...], by: ==) { $0 == $1 }
     }
 
     @Test func aDifferenceThatDoesNotFitAnArrayIsNil() {

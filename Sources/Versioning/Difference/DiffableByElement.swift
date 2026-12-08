@@ -1,5 +1,3 @@
-import Foundation
-
 /// A value whose changes are described one element at a time, as `CollectionDifference` describes them, so that a
 /// change made to a copy can be measured and applied to the original.
 ///
@@ -20,7 +18,8 @@ public protocol DiffableByElement<Element> {
     /// The removals and insertions that turn `other` into this value, matching elements with `areEquivalent`.
     func difference(from other: Self, by areEquivalent: (Element, Element) -> Bool) -> CollectionDifference<Element>
 
-    /// This value with `difference` applied, or `nil` when the difference does not fit it.
+    /// This value with `difference` applied, or `nil` when the difference does not fit it. A value whose elements
+    /// have no order, such as `Optional`, can ignore the offsets and replay only the removals and insertions.
     func applying(_ difference: CollectionDifference<Element>) -> Self?
 }
 
@@ -33,11 +32,6 @@ extension DiffableByElement where Element: Equatable {
 
 // The standard library's `difference(from:by:)` and `applying(_:)` are the requirements.
 extension Array: DiffableByElement {}
-extension ArraySlice: DiffableByElement {}
-extension ContiguousArray: DiffableByElement {}
-extension String: DiffableByElement {}
-extension Substring: DiffableByElement {}
-extension Data: DiffableByElement {}
 
 // `Element` is `Wrapped`. Swift 6.3 accepts spelling that `DiffableByElement<Wrapped>`, but the older compilers CI runs do not.
 extension Optional: DiffableByElement {
