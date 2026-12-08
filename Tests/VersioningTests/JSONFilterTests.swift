@@ -131,10 +131,37 @@ struct JSONFilterTests {
         #expect(JSONRepresentation.Path(keyPath: \Card.address?.city)?.description == "$.address.city")
     }
 
+    @Test func stringMethodsTestAStoredString() {
+        let search = "A"
+        #expect(filter(#Predicate { $0.title.contains(search) }) == #"contains(@.name, "A")"#)
+        #expect(filter(#Predicate { $0.title.starts(with: "A") }) == #"starts_with(@.name, "A")"#)
+        #expect(filter(#Predicate { !$0.title.contains("A") }) == #"!contains(@.name, "A")"#)
+        #expect(filter(#Predicate { $0.rank > 2 && $0.title.contains("A") }) == #"(@.rank > 2 && contains(@.name, "A"))"#)
+        #expect(filter(#Predicate { $0.address?.city.contains("A") == true }) == nil, "Optional chaining into a method does not translate.")
+    }
+
+    @Test func anElementStringMeetsAStringMethod() {
+        #expect(filter(#Predicate { $0.labels.contains { $0.starts(with: "A") } }) == #"@.labels[?starts_with(@, "A")]"#)
+        #expect(filter(#Predicate { $0.stops.contains { $0.city.contains("A") } }) == #"@.stops[?contains(@.city, "A")]"#)
+    }
+
+    @Test func stringMethodsNeedAStoredStringAndAConstant() {
+        #expect(filter(#Predicate { $0.title.contains($0.title) }) == nil)
+        #expect(filter(#Predicate { "Austin".contains($0.title) }) == nil, "The constant must be the argument.")
+        #expect(filter(#Predicate { $0.loudTitle.contains("A") }) == nil, "A computed string is not stored.")
+        #expect(filter(#Predicate { $0.labels.starts(with: ["A"]) }) == nil, "Only a string is tested with a method.")
+    }
+
+    #if canImport(Darwin)
+    @Test func localizedStandardContainsTranslatesOnApplePlatforms() {
+        #expect(filter(#Predicate { $0.title.localizedStandardContains("a") }) == #"localized_standard_contains(@.name, "a")"#)
+    }
+    #endif
+
     @Test func unsupportedPredicatesGiveNil() {
         #expect(filter(#Predicate { $0.title == $0.title }) == nil)
-        #expect(filter(#Predicate { $0.title.contains("A") }) == nil)
-        #expect(filter(#Predicate { $0.rank > 2 && $0.title.contains("A") }) == nil)
+        #expect(filter(#Predicate { $0.title.count > 2 }) == nil)
+        #expect(filter(#Predicate { $0.rank > 2 && $0.title.isEmpty }) == nil)
     }
 
     @Test func keyPathsAreCachedOnce() {
