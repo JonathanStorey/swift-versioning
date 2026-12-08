@@ -312,6 +312,45 @@ otherwise read as an index. Patch readers ignore both. Decoding reads these
 patches back, and throws on `replace`, `move`, `copy` or a `remove` without
 its `test`, since a difference must know every value it removes.
 
+## DiffableByElement
+
+`DiffableByElement` is the shape `Array` already has: `difference(from:by:)`
+measures a change one element at a time as a `CollectionDifference`, and
+`applying(_:)` replays it. Code written against the protocol can edit a copy,
+measure the change and apply it elsewhere, such as to a store that records
+each insertion and removal. `inverse()` gives the undo.
+
+```swift
+struct Tag: Identifiable { var id: Int }
+
+let tags: [Tag] = [Tag(id: 1), Tag(id: 2), Tag(id: 3)]
+var edited = tags
+edited.removeFirst()
+edited.append(Tag(id: 1))
+
+let difference = edited.difference(from: tags) { $0.id == $1.id }
+tags.applying(difference)                // ids 2, 3, 1
+edited.applying(difference.inverse())    // ids 1, 2, 3
+```
+
+`Array` conforms with no code of its own, since the standard library already
+gives any bidirectional, range-replaceable collection both methods, so any
+such collection can conform with an empty extension. Elements that are
+`Equatable` also get `difference(from:)` with no closure.
+
+`Optional` conforms as zero or one element. Its offsets carry no meaning, so
+applying ignores them: a removal makes it `nil` and an insertion sets the
+wrapped value, a replacement is a removal and an insertion, and its
+`applying(_:)` never returns `nil`. Any value without an order can conform the
+same way:
+
+```swift
+let old: Folder? = inbox
+let new: Folder? = archive
+let difference = new.difference(from: old) { $0.id == $1.id }   // remove inbox, insert archive
+old.applying(difference)                                         // archive
+```
+
 ## Merging
 
 A `MergeStrategy` decides how a value merges when both sides changed it, and
