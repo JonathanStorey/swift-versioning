@@ -1,7 +1,8 @@
 public import Foundation
 
 /// A condition on a JSON value, made of comparisons between a property's
-/// path and a constant, such as `@.name == "A" && @.rank > 2`.
+/// path and a constant, such as `@.name == "A" && @.rank > 2`, and tests of a
+/// string with one of Swift's `String` methods, such as `contains(@.name, "A")`.
 ///
 /// Translate a Foundation `Predicate` with ``init(_:)``, then walk its cases
 /// to run the same condition in a query language, such as SQLite's JSON
@@ -22,6 +23,10 @@ public indirect enum JSONFilter: Hashable, Sendable {
     case contains(JSONRepresentation.Path, JSONFilter)
     /// Always `true` or always `false`.
     case constant(Bool)
+    /// The string at the path tested against a constant one with a `String`
+    /// method, as `$0.title.contains("A")` tests it. Any other value, or none,
+    /// fails.
+    case string(JSONRepresentation.Path, StringMethod, String)
 
     /// How a comparison relates the value at its path to its constant.
     public enum Operator: String, Hashable, Sendable {
@@ -32,23 +37,45 @@ public indirect enum JSONFilter: Hashable, Sendable {
         case greater = ">"
         case greaterOrEqual = ">="
     }
+
+    /// The Swift `String` method a ``string(_:_:_:)`` filter tests with, named
+    /// as an RFC 9535 function, such as `starts_with`.
+    ///
+    /// A language that runs the filter must call the method itself, as Swift
+    /// compares characters in its own way: `"cafe\u{301}"` holds the single
+    /// character `"é"`, so it starts with `"caf"` but does not contain `"e"`.
+    public enum StringMethod: String, CaseIterable, Hashable, Sendable {
+        /// `contains(_:)`, which `Collection` declares for any characters, so
+        /// every string contains the empty string.
+        case contains
+        /// `starts(with:)`.
+        case startsWith = "starts_with"
+        /// `localizedStandardContains(_:)`, which ignores case and diacritics as
+        /// the Finder's search does, and never matches the empty string. Only
+        /// Apple platforms translate it from a predicate.
+        case localizedStandardContains = "localized_standard_contains"
+    }
 }
 
 extension JSONFilter {
     /// `predicate` as a filter on `Root`'s JSON, or `nil` when it uses
     /// anything other than `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`,
-    /// stored properties, optional chaining, constants and `contains`, or
-    /// compares two properties. A stored `Bool` on its own reads as `== true`,
+    /// stored properties, optional chaining, constants, `contains` and the
+    /// `String` methods of ``StringMethod``, or compares two properties. A
+    /// stored `Bool` on its own reads as `== true`,
     /// and `ids.contains($0.id)` as an `||` of `==`, `false` when `ids` is empty.
     /// A stored list's `contains(_:)` and `contains(where:)` read as
-    /// ``contains(_:_:)``, whose condition may read only the element.
-    /// A computed property gives `nil` unless it returns a stored value
+    /// ``contains(_:_:)``, whose condition may read only the element. A stored
+    /// `String`'s `contains(_:)`, `starts(with:)` and
+    /// `localizedStandardContains(_:)` with a constant read as
+    /// ``string(_:_:_:)``. A computed property gives `nil` unless it returns a stored value
     /// unchanged, so the filter is never a different condition.
     ///
     /// ```swift
     /// JSONFilter(#Predicate<Note> { $0.title == "A" && $0.rank > 2 })      // (@.name == "A" && @.rank > 2)
     /// JSONFilter(#Predicate<Note> { $0.stops.contains { $0.isOpen } })     // @.stops[?@.isOpen == true]
     /// JSONFilter(#Predicate<Note> { $0.address?.city == "Austin" })        // @.address.city == "Austin"
+    /// JSONFilter(#Predicate<Note> { $0.title.starts(with: "A") })          // starts_with(@.name, "A")
     /// ```
     ///
     /// Each key path becomes a path with `JSONRepresentation.Path(keyPath:)`,
@@ -70,6 +97,7 @@ extension JSONFilter: CustomStringConvertible {
             if case .comparison = filter { "!(\(filter))" } else { "!\(filter)" }
         case let .constant(result): result ? "true" : "false"
         case let .contains(path, filter): "@" + path.description.dropFirst() + "[?\(filter)]"
+        case let .string(path, method, text): "\(method.rawValue)(@\(path.description.dropFirst()), \(JSONRepresentation.string(text)))"
         }
     }
 }
@@ -125,6 +153,13 @@ private extension JSONFilter {
         return nil
     }
 
+    /// A stored `String` tested with `method` against a constant `String`, such as `$0.title.contains("A")`.
+    static func string<Input: Decodable>(_ string: Any, _ method: StringMethod, _ other: Any, for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard let path = (string as? any FilterExpression)?.path(for: input, in: variables),
+              case .string(let text)? = (other as? any FilterExpression)?.constant else { return nil }
+        return .string(path, method, text)
+    }
+
     /// This filter with every path made relative to `prefix`, or `nil` when one lies outside it, as a condition on a
     /// list's element that also reads the value holding the list does.
     func relative(to prefix: JSONRepresentation.Path) -> JSONFilter? {
@@ -141,6 +176,9 @@ private extension JSONFilter {
         case let .or(lhs, rhs):
             guard let lhs = lhs.relative(to: prefix), let rhs = rhs.relative(to: prefix) else { return nil }
             return .or(lhs, rhs)
+        case let .string(path, method, text):
+            guard path.starts(with: prefix) else { return nil }
+            return .string(JSONRepresentation.Path(path.dropFirst(prefix.count)), method, text)
         case let .not(filter):
             return filter.relative(to: prefix).map(JSONFilter.not)
         case .constant:
@@ -285,3 +323,32 @@ extension PredicateExpressions.SequenceContainsWhere: FilterExpression {
         return .contains(path, condition)
     }
 }
+
+extension PredicateExpressions.CollectionContainsCollection: FilterExpression {
+    /// A stored `String` holding a constant one, such as `$0.title.contains("A")`. Any other collection, such as an
+    /// array holding a run of elements, has no filter.
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard Base.Output.self == String.self, Other.Output.self == String.self else { return nil }
+        return .string(base, .contains, other, for: input, in: variables)
+    }
+}
+
+extension PredicateExpressions.SequenceStartsWith: FilterExpression {
+    /// A stored `String` starting with a constant one, such as `$0.title.starts(with: "A")`.
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard Base.Output.self == String.self, Prefix.Output.self == String.self else { return nil }
+        return .string(base, .startsWith, prefix, for: input, in: variables)
+    }
+}
+
+#if canImport(Darwin)
+// Only Apple's Foundation has the expression, so only there can a predicate call the method.
+extension PredicateExpressions.StringLocalizedStandardContains: FilterExpression {
+    /// A stored `String` holding a constant one, ignoring case and diacritics, such as
+    /// `$0.title.localizedStandardContains("a")`.
+    func filter<Input: Decodable>(for input: Input.Type, in variables: [PredicateExpressions.VariableID: AnyKeyPath]) -> JSONFilter? {
+        guard Root.Output.self == String.self, Other.Output.self == String.self else { return nil }
+        return .string(root, .localizedStandardContains, other, for: input, in: variables)
+    }
+}
+#endif
