@@ -39,7 +39,8 @@ extension String: DiffableByElement {}
 extension Substring: DiffableByElement {}
 extension Data: DiffableByElement {}
 
-extension Optional: DiffableByElement<Wrapped> {
+// `Element` is `Wrapped`. Swift 6.3 accepts spelling that `DiffableByElement<Wrapped>`, but the older compilers CI runs do not.
+extension Optional: DiffableByElement {
     /// The difference between the two values taken as zero or one element each: the old value's removal, the new
     /// value's insertion, both for a replacement, or nothing when `areEquivalent` matches them.
     public func difference(from other: Wrapped?, by areEquivalent: (Wrapped, Wrapped) -> Bool) -> CollectionDifference<Wrapped> {
