@@ -2,8 +2,8 @@
 ///
 /// Every keyword written is one the 2020-12 dialect defines: `type`,
 /// `enum`, `minimum`, `maximum`, `format`, `contentEncoding`, `items`,
-/// `uniqueItems`, `properties`, `required`, `additionalProperties` and
-/// `anyOf`. ``any`` is the empty schema, `{}`, which accepts every value. A whole document, ``json``, also declares the dialect with
+/// `uniqueItems`, `properties`, `required`, `additionalProperties`,
+/// `propertyNames`, `pattern` and `anyOf`. ``any`` is the empty schema, `{}`, which accepts every value. A whole document, ``json``, also declares the dialect with
 /// `"$schema"`.
 ///
 /// An optional property is left out of `required`, matching `JSONEncoder`,
@@ -109,10 +109,12 @@ extension JSONSchema {
                     guard let properties = Self.properties(from: json) else { return nil }
                     schema = .object(properties, title: title)
                 case .object?:
+                    let keys: JSONSchema? = if let names = json["propertyNames"] { JSONSchema(propertyNames: names) } else { .string() }
                     guard json["properties"] == nil, json["required"] == nil,
-                          let values = json["additionalProperties"].flatMap(JSONSchema.init(json:))
+                          let values = json["additionalProperties"].flatMap(JSONSchema.init(json:)),
+                          let keys
                     else { return nil }
-                    schema = .dictionary(values)
+                    schema = .dictionary(values, keys: keys)
                 default:
                     return nil
                 }
@@ -121,7 +123,7 @@ extension JSONSchema {
             }
             allowedKeys = switch type {
             case "array": ["type", "items", "uniqueItems"]
-            case "object": ["type", "title", "$anchor", "properties", "required", "additionalProperties"]
+            case "object": ["type", "title", "$anchor", "properties", "required", "additionalProperties", "propertyNames"]
             case "integer": ["type", "title", "enum", "minimum", "maximum"]
             case "number": ["type", "format"]
             case "string": ["type", "title", "enum", "format", "contentEncoding"]
@@ -175,7 +177,11 @@ extension JSONSchema {
             return .object(object)
         case .array(let items): return ["type": "array", "items": items.body]
         case .set(let items): return ["type": "array", "items": items.body, "uniqueItems": true]
-        case .dictionary(let values): return ["type": "object", "additionalProperties": values.body]
+        case let .dictionary(values, keys):
+            var object: JSONRepresentation.Object = [(key: "type", value: "object"), (key: "additionalProperties", value: values.body)]
+            // A `String` key needs no `propertyNames`, as every object key is a string.
+            if keys != .string() { object.append((key: "propertyNames", value: keys.propertyNames)) }
+            return .object(object)
         case .optional(let wrapped): return ["anyOf": [wrapped.body, Self.null.body]]
         case .reference(let anchor): return ["$ref": .string("#" + anchor)]
         case .annotated(let schema, _): return schema.body
@@ -199,6 +205,46 @@ extension JSONSchema {
             }
             return .object(object)
         }
+    }
+}
+
+extension JSONSchema {
+    /// The `pattern` of an integer dictionary key: the text `Int(_:)` reads,
+    /// which `JSONDecoder` uses for an `Int` key.
+    static let integerKeyPattern = "^[+-]?[0-9]+$"
+
+    /// A dictionary key schema as JSON Schema `propertyNames`. Every key is
+    /// text, so an integer key is written as a string with
+    /// ``integerKeyPattern``, and its cases as their decimal text. Integer
+    /// bounds are not written.
+    var propertyNames: JSONRepresentation {
+        guard case let .integer(cases, _, _, title) = flattened else { return body }
+        var object = Self.scalar("string", title: title, cases: cases?.sorted().map { .string(String($0)) })
+        object.append((key: "pattern", value: .string(Self.integerKeyPattern)))
+        return .object(object)
+    }
+
+    /// Reads a dictionary's `propertyNames`, as ``propertyNames`` writes it:
+    /// a string schema, or an integer key written as a string with
+    /// ``integerKeyPattern``.
+    init?(propertyNames json: JSONRepresentation) {
+        guard case .object(let object) = json else { return nil }
+        guard json["pattern"] == .string(Self.integerKeyPattern) else {
+            guard let schema = JSONSchema(json: json), case .string = schema.flattened else { return nil }
+            self = schema
+            return
+        }
+        let title: String?
+        switch json["title"] {
+        case nil: title = nil
+        case .string(let text)?: title = text
+        default: return nil
+        }
+        guard json["type"] == "string",
+              Set(["type", "title", "enum", "pattern"]).isSuperset(of: object.map(\.key)),
+              let cases = Self.cases(from: json, { $0.stringValue.flatMap { Int64($0) } })
+        else { return nil }
+        self = .integer(cases: cases, title: title)
     }
 }
 

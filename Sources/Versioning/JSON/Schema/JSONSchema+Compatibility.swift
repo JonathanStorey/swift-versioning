@@ -14,6 +14,9 @@
 ///   and `Decimal` each decode any number.
 /// - An `array` accepts a `set`, but a `set` does not accept an `array`,
 ///   because `Set` would silently drop repeated elements.
+/// - A dictionary's keys must be accepted as well as its values. A plain
+///   `String` key accepts an `Int` key, whose text is a number, but an `Int`
+///   key does not accept a `String` key.
 ///
 /// `Int`, `Int64`, `UInt` and `UInt64` have no upper bound in a schema, so
 /// that their schemas are the same on every platform.
@@ -95,9 +98,15 @@ private extension JSONSchema {
                 && (otherMaximum ?? .max) <= (maximum ?? .max)
         case let (.string(cases, format, _), .string(otherCases, otherFormat, _)):
             return (format == nil || format == otherFormat) && Self.cases(cases, include: otherCases)
-        case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)),
-             let (.set(items), .set(otherItems)), let (.dictionary(items), .dictionary(otherItems)):
+        case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)), let (.set(items), .set(otherItems)):
             return items.isSuperset(of: otherItems, in: &references)
+        case let (.dictionary(values, keys), .dictionary(otherValues, otherKeys)):
+            // A key is text, so a plain string key accepts every integer key, though an integer key never accepts a
+            // string one. A listed string key is not compared with integers, which `Int` reads from text such as "+1".
+            if case .string(nil, nil, _) = keys.flattened, case .integer = otherKeys.flattened {
+                return values.isSuperset(of: otherValues, in: &references)
+            }
+            return keys.isSuperset(of: otherKeys, in: &references) && values.isSuperset(of: otherValues, in: &references)
         case let (.object(properties, _), .object(otherProperties, _)):
             return properties.allSatisfy { property in
                 guard let written = otherProperties.first(where: { $0.key == property.key }) else {

@@ -39,8 +39,14 @@ public indirect enum JSONSchema: Sendable {
     /// this in debug builds.
     case object(Properties, title: String? = nil)
     /// An object with any keys and values of one schema, as a `Dictionary`
-    /// keyed by `String` writes.
-    case dictionary(JSONSchema)
+    /// keyed by `String`, `Int` or another `CodingKeyRepresentable` type
+    /// writes. `keys` describes the text of each key: `.string()` for a
+    /// `String`, `.integer()` for an `Int`, whose keys must read as whole
+    /// numbers, and the raw values of a raw-value enum, listed as `cases`
+    /// when it is `CaseIterable`. Only `cases` and `format` restrict a key:
+    /// integer bounds are not written as JSON Schema, so a key schema never
+    /// has them.
+    case dictionary(JSONSchema, keys: JSONSchema = .string())
     /// A value that may also be `null`, or a property that may be missing.
     /// Nested optionals mean the same as one, as with `Int??` in JSON, so
     /// `.optional(.optional(x))` equals, hashes and writes as `.optional(x)`.
@@ -140,7 +146,7 @@ extension JSONSchema {
         case let .object(properties, _): .object(properties.map { (key: $0.key, value: $0.value.untitled) })
         case .array(let items): .array(items.untitled)
         case .set(let items): .set(items.untitled)
-        case .dictionary(let values): .dictionary(values.untitled)
+        case let .dictionary(values, keys): .dictionary(values.untitled, keys: keys.untitled)
         case .optional(let wrapped): .optional(wrapped.untitled)
         case .annotated(let schema, let annotations): .annotated(schema.untitled, annotations)
         case .any, .null, .boolean, .number, .reference: self
@@ -154,7 +160,7 @@ extension JSONSchema {
         case let .object(properties, title): .object(properties.map { (key: $0.key, value: $0.value.unannotated) }, title: title)
         case .array(let items): .array(items.unannotated)
         case .set(let items): .set(items.unannotated)
-        case .dictionary(let values): .dictionary(values.unannotated)
+        case let .dictionary(values, keys): .dictionary(values.unannotated, keys: keys.unannotated)
         case .optional(let wrapped): .optional(wrapped.unannotated)
         case .any, .null, .boolean, .integer, .number, .string, .reference: self
         }
@@ -185,7 +191,7 @@ extension JSONSchema {
         switch self {
         case .reference(let name): name == anchor
         case .object(let properties, _): properties.contains { $0.value.references(anchor) }
-        case .array(let items), .set(let items), .dictionary(let items), .optional(let items), .annotated(let items, _): items.references(anchor)
+        case .array(let items), .set(let items), .dictionary(let items, _), .optional(let items), .annotated(let items, _): items.references(anchor)
         default: false
         }
     }
@@ -201,7 +207,8 @@ extension JSONSchema: Hashable {
         case let (.number(l), .number(r)): l == r
         case let (.integer(l, lMin, lMax, _), .integer(r, rMin, rMax, _)): (l, lMin, lMax) == (r, rMin, rMax)
         case let (.string(l, lFormat, _), .string(r, rFormat, _)): l == r && lFormat == rFormat
-        case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.dictionary(l), .dictionary(r)), let (.optional(l), .optional(r)): l == r
+        case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.optional(l), .optional(r)): l == r
+        case let (.dictionary(l, lKeys), .dictionary(r, rKeys)): l == r && lKeys == rKeys
         case let (.object(l, _), .object(r, _)): l.hasSamePairs(as: r)
         case let (.reference(l), .reference(r)): l == r
         default: false
@@ -236,9 +243,10 @@ extension JSONSchema: Hashable {
         case .set(let items):
             hasher.combine(8)
             hasher.combine(items)
-        case .dictionary(let values):
+        case .dictionary(let values, let keys):
             hasher.combine(9)
             hasher.combine(values)
+            hasher.combine(keys)
         case .reference(let anchor):
             hasher.combine(10)
             hasher.combine(anchor)

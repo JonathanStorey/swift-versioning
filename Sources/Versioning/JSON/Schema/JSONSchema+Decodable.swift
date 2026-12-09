@@ -21,7 +21,7 @@ extension JSONSchema {
     ///   an unsigned one records a minimum of 0.
     /// - A `Set` records ``set(_:)``, and a `Dictionary` keyed by `String`,
     ///   `Int` or another `CodingKeyRepresentable` type, which `JSONEncoder`
-    ///   writes as an object, records ``dictionary(_:)``.
+    ///   writes as an object, records ``dictionary(_:keys:)``.
     /// - A type that holds itself through an `Optional`, `Array`, `Set` or
     ///   `Dictionary`, such as a tree node's children, records a
     ///   ``reference(_:)`` to itself there.
@@ -163,7 +163,7 @@ private final class SchemaRecorder: Decoder {
         case scalar(JSONSchema)
         case object([(key: String, recorder: SchemaRecorder)], readsAllKeys: Bool)
         case array(SchemaRecorder?)
-        case dictionary(SchemaRecorder)
+        case dictionary(SchemaRecorder, keys: JSONSchema)
         case reference(String)
     }
 
@@ -209,7 +209,7 @@ extension SchemaRecorder {
         if let value = try foundationPlaceholder(type) { return value }
         if let empty = try referencing(type) { return empty }
         if let dictionary = type as? any KeyedDictionary.Type {
-            let element = try values().decode(dictionary.valueType)
+            let element = try values(keys: dictionary.keySchema).decode(dictionary.valueType)
             // A placeholder with unique values holds its one value at `"*"`, where its path says it is, which only a
             // `String` key can name.
             let filled = context.usesUniqueScalars ? dictionary.init(placeholder: element) ?? dictionary.init() : dictionary.init()
@@ -391,14 +391,15 @@ extension SchemaRecorder {
         return element
     }
 
-    /// The recorder for a dictionary's values, whose path ends in `"*"`.
-    func values() throws -> SchemaRecorder {
+    /// The recorder for the values of a dictionary whose keys have the
+    /// schema `keys`. Its path ends in `"*"`.
+    func values(keys: JSONSchema) throws -> SchemaRecorder {
         switch kind {
         case .unknown:
             let values = SchemaRecorder(codingPath: codingPath + [JSONRepresentation.Path.Segment.key("*")], context: context)
-            kind = .dictionary(values)
+            kind = .dictionary(values, keys: keys)
             return values
-        case .dictionary(let values):
+        case .dictionary(let values, let recorded) where recorded == keys:
             return values
         default:
             throw unsupported("The value was decoded as more than one kind.")
@@ -431,8 +432,8 @@ extension SchemaRecorder {
         case .array(let element):
             guard let element else { throw unsupported("No array element was decoded.") }
             base = isUnique ? .set(try element.schema()) : .array(try element.schema())
-        case .dictionary(let values):
-            base = .dictionary(try values.schema())
+        case .dictionary(let values, let keys):
+            base = .dictionary(try values.schema(), keys: keys)
         case .reference(let anchor):
             base = .reference(anchor)
         }
@@ -497,8 +498,8 @@ extension SchemaRecorder {
         case .array, .set:
             try element().kind = reference
             isUnique = container.shape == .set
-        case .dictionary:
-            try values().kind = reference
+        case .dictionary(let keys):
+            try values(keys: keys).kind = reference
         }
         return container.empty as? T
     }
@@ -512,7 +513,7 @@ private protocol Holder {
     static var empty: Self { get }
 }
 
-private enum HolderShape { case optional, array, set, dictionary }
+private enum HolderShape: Equatable { case optional, array, set, dictionary(keys: JSONSchema) }
 
 extension Optional: Holder {
     static var heldType: Any.Type { Wrapped.self }
@@ -534,18 +535,47 @@ extension Set: Holder {
 
 extension Dictionary: Holder where Key: CodingKeyRepresentable {
     static var heldType: Any.Type { Value.self }
-    fileprivate static var shape: HolderShape { .dictionary }
+    fileprivate static var shape: HolderShape { .dictionary(keys: keySchema) }
     static var empty: Self { [:] }
 }
 
 /// A dictionary keyed by `String`, `Int` or another `CodingKeyRepresentable`
 /// type, which `JSONEncoder` writes as an object with any keys.
 private protocol KeyedDictionary {
+    static var keySchema: JSONSchema { get }
     static var valueType: any Decodable.Type { get }
     init()
     /// The dictionary holding `value` at `"*"`, or `nil` when its key cannot
     /// be `"*"`, such as an `Int`.
     init?(placeholder value: Any)
+}
+
+extension Dictionary where Key: CodingKeyRepresentable {
+    /// The schema of the text `JSONEncoder` writes for each key: any text for
+    /// a `String`, a whole number for an `Int`, and the raw values of a
+    /// raw-value enum, listed when it is `CaseIterable`, as its default
+    /// `CodingKeyRepresentable` conformance reads them. Any other key type
+    /// reads its key in `init?(codingKey:)`, which only running it can
+    /// check, so it accepts any text.
+    fileprivate static var keySchema: JSONSchema {
+        if Key.self == Int.self { return .integer() }
+        return (Key.self as? any RawRepresentable.Type)?.keySchema ?? .string()
+    }
+}
+
+private extension RawRepresentable {
+    /// The key schema of a `String` or `Int` raw-value type, with its raw
+    /// values as cases when it is `CaseIterable`, or `nil` for any other raw
+    /// type.
+    static var keySchema: JSONSchema? {
+        let title = String(describing: Self.self)
+        let values: [Any]? = rawValues(of: Self.self)
+        switch RawValue.self {
+        case is String.Type: return .string(cases: values.map { Set($0.compactMap { $0 as? String }) }, title: title)
+        case is Int.Type: return .integer(cases: values.map { Set($0.compactMap { ($0 as? Int).map { Int64($0) } }) }, title: title)
+        default: return nil
+        }
+    }
 }
 
 extension Dictionary: KeyedDictionary where Key: CodingKeyRepresentable, Value: Decodable {

@@ -79,6 +79,8 @@ private let keywords: [String: @Sendable (JSONRepresentation) -> Bool] = [
         return Set(names).count == names.count
     },
     "additionalProperties": { if case .bool = $0 { true } else { $0.isSchema } },
+    "propertyNames": { $0.isSchema },
+    "pattern": { $0.stringValue != nil },
     "description": { $0.stringValue != nil },
     "$comment": { $0.stringValue != nil },
     "deprecated": { if case .bool = $0 { true } else { false } },
@@ -105,7 +107,7 @@ private extension JSONRepresentation {
             guard let check = keywords[key] ?? (key.hasPrefix("x-") ? { _ in true } : nil), key != "$schema" || isRoot else { return [key] }
             guard check(value) else { return ["\(key) (malformed)"] }
             switch key {
-            case "items", "additionalProperties" where value.isSchema:
+            case "items", "additionalProperties" where value.isSchema, "propertyNames":
                 return value.unknownKeywords(isRoot: false)
             case "properties":
                 guard case .object(let properties) = value else { return [] }
@@ -128,6 +130,8 @@ private let corpus: [JSONSchema] = [
     .null, .boolean, .number(), .number(format: .date), .number(format: .decimal), .number(format: .float), .integer(), .integer(cases: [3, 1]), .integer(minimum: 0), .integer(minimum: -128, maximum: 127),
     .string(), .string(cases: ["b", "a"]), .string(format: .uuid), .string(format: .uriReference), .string(format: .base64),
     .array(.string()), .set(.integer()), .dictionary(.optional(.number())), .optional(.set(.string(format: .uuid))),
+    .dictionary(.string(), keys: .integer()), .dictionary(.boolean, keys: .integer(cases: [2, 1], title: "Level")),
+    .dictionary(.integer(), keys: .string(cases: ["b", "a"], title: "Planet")), .dictionary(.string(), keys: .string(format: .uuid)),
     .object([(key: "a", value: .string()), (key: "b", value: .optional(.dictionary(.array(.boolean))))]),
     .annotated(.string(), [.deprecated, .description("d"), .keyword("flag")]),
     .annotated(.optional(.integer()), [.comment("c"), .readOnly, .keyword("k", values: ["v"])]),
@@ -222,6 +226,9 @@ private let corpus: [JSONSchema] = [
         #expect(JSONSchema.number(format: .float).description == #"{"type":"number","format":"float"}"#)
         #expect(JSONSchema.set(.string()).description == #"{"type":"array","items":{"type":"string"},"uniqueItems":true}"#)
         #expect(JSONSchema.dictionary(.integer()).description == #"{"type":"object","additionalProperties":{"type":"integer"}}"#)
+        #expect(JSONSchema.dictionary(.integer(), keys: .integer()).description == #"{"type":"object","additionalProperties":{"type":"integer"},"propertyNames":{"type":"string","pattern":"^[+-]?[0-9]+$"}}"#)
+        #expect(JSONSchema.dictionary(.integer(), keys: .integer(cases: [2, 1])).description == #"{"type":"object","additionalProperties":{"type":"integer"},"propertyNames":{"type":"string","enum":["1","2"],"pattern":"^[+-]?[0-9]+$"}}"#)
+        #expect(JSONSchema.dictionary(.integer(), keys: .string(cases: ["a"])).description == #"{"type":"object","additionalProperties":{"type":"integer"},"propertyNames":{"type":"string","enum":["a"]}}"#)
     }
 
     // MARK: Recording
@@ -273,6 +280,18 @@ private let corpus: [JSONSchema] = [
         #expect(!JSONSchema.set(.string()).isSuperset(of: .array(.string())), "A Set would drop repeated elements.")
         #expect(JSONSchema.dictionary(.number()).isSuperset(of: .dictionary(.integer())))
         #expect(!JSONSchema.dictionary(.integer()).isSuperset(of: .object([(key: "a", value: .integer())])))
+
+        // A `String` key reads every `Int` key's text, but an `Int` key cannot read "abc".
+        let byString = JSONSchema.dictionary(.string()), byInt = JSONSchema.dictionary(.string(), keys: .integer())
+        #expect(byString != byInt)
+        #expect(byString.isSuperset(of: byInt))
+        #expect(!byInt.isSuperset(of: byString))
+        #expect(!byInt.isCompatible(with: byString))
+        #expect(!JSONSchema.dictionary(.string(), keys: .string(cases: ["1"])).isSuperset(of: byInt))
+        #expect(JSONSchema.dictionary(.string(), keys: .string(cases: ["a", "b"])).isSuperset(of: .dictionary(.string(), keys: .string(cases: ["a"]))))
+        #expect(!JSONSchema.dictionary(.string(), keys: .string(cases: ["a"])).isSuperset(of: byString))
+        #expect(byInt.isSuperset(of: .dictionary(.string(), keys: .integer(cases: [1, 2]))))
+        #expect(!JSONSchema.dictionary(.string(), keys: .integer(cases: [1])).isSuperset(of: byInt))
     }
 
     // MARK: Values
@@ -294,6 +313,10 @@ private let corpus: [JSONSchema] = [
         #expect(!JSONSchema.set(.object([(key: "a", value: .integer())])).contains([["a": 1, "b": 2], ["b": 2, "a": 1]]))
         #expect(JSONSchema.dictionary(.integer()).contains(["x": 1, "y": 2]))
         #expect(!JSONSchema.dictionary(.integer()).contains(["x": 1, "y": "2"]))
+        #expect(JSONSchema.dictionary(.string(), keys: .integer()).contains(["1": "x", "-2": "y", "+3": "z"]))
+        #expect(!JSONSchema.dictionary(.string(), keys: .integer()).contains(["abc": "x"]), "JSONDecoder rejects it for [Int: String].")
+        #expect(!JSONSchema.dictionary(.string(), keys: .integer(cases: [1, 2])).contains(["3": "x"]))
+        #expect(!JSONSchema.dictionary(.string(), keys: .string(cases: ["a"])).contains(["b": "x"]))
     }
 
     // MARK: Independent validation
@@ -336,6 +359,9 @@ private let corpus: [JSONSchema] = [
             ]),
             ("set", .set(.optional(.number())), [[1, 2.5, .null], []], [[1, 1], [.null, .null], ["1"]]),
             ("dictionary", .dictionary(.set(.string())), [["a": ["x"], "b": []]], [["a": ["x", "x"]], ["a": "x"]]),
+            ("integer keys", try JSONSchema(for: [Int: String].self), [try json([1: "a", -2: "b"]), ["+3": "c"], [:]], [["abc": "x"], ["1.5": "x"], [" 1": "x"], ["1": 2]]),
+            ("enum keys", .dictionary(.boolean, keys: .integer(cases: [1, 2])), [["1": true, "2": false]], [["3": true], ["a": true]]),
+            ("string case keys", .dictionary(.integer(), keys: .string(cases: ["a", "b"])), [["a": 1]], [["c": 1]]),
             ("bounds", .integer(minimum: -1, maximum: 1), [-1, 0, 1, .number("1e0")], [-2, 2, 0.5]),
             ("any", .annotated(.any, [.keyword("flag", values: ["v"])]), [.null, true, 1, "a", [1, "b"], ["c": [.null]]], []),
         ]

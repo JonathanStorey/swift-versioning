@@ -150,7 +150,8 @@ JSON's shape:
 | `Int8`, `UInt16`, … | `.integer(minimum: -128, maximum: 127)` | `"minimum"`, `"maximum"` |
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
-| `[String: Value]`, `[Int: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
+| `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
+| `[Int: Value]` | `.dictionary(value, keys: .integer())` | `"propertyNames": {"type": "string", "pattern": "^[+-]?[0-9]+$"}` |
 
 A struct, class or raw-value enum also records its Swift name as a `title`,
 such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
@@ -185,9 +186,16 @@ is kept once. Two different texts for `description` or `$comment`, or
 `readOnly` with `writeOnly`, throw. Like
 `title`, annotations never change equality, compatibility, merging or `id`.
 
-A dictionary keyed by any `CodingKeyRepresentable` type records the same
-way, since `JSONEncoder` writes it as an object. Other keys are written as an
-array of keys and values in turn, which has no schema.
+A dictionary keyed by any `CodingKeyRepresentable` type also records as
+`.dictionary`, since `JSONEncoder` writes it as an object, and its `keys`
+schema says which key text decodes. A `String` key accepts any text and an
+`Int` key a whole number. A raw-value enum key records its raw type, with
+its raw values as `cases` when it is `CaseIterable`, written as
+`propertyNames`. So `contains` refuses `{"abc": "x"}` for `[Int: String]`,
+and `isCompatible` refuses a change from `String` keys to `Int` keys, though
+`String` keys can read what `Int` keys wrote. Other keys, such as `UUID` or
+an enum with associated values, are written as an array of keys and values
+in turn, which has no schema, so `JSONSchema(for:)` throws.
 
 `JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
 values: `""`, `0` and `false`. A type those cannot build is built from its

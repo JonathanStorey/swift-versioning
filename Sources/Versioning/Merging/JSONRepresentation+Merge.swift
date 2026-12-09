@@ -57,7 +57,7 @@ extension JSONRepresentation {
             return merging(theirs, base: base == JSONRepresentation.null ? nil : base, under: wrapped, at: path, conflicts: &conflicts)
         case (.object(let properties, _)?, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { key in properties.first { $0.key == key }?.value }
-        case (.dictionary(let values)?, .object, .object):
+        case (.dictionary(let values, _)?, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { _ in values }
         case (nil, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { _ in nil }

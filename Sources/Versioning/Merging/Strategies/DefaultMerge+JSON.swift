@@ -211,7 +211,7 @@ private extension JSONMerge {
                 result.append((key: pair.key, value: value))
             }
             return .object(result)
-        case (.dictionary(let values)?, .object(let pairs)):
+        case (.dictionary(let values, _)?, .object(let pairs)):
             var result: JSONRepresentation.Object = []
             for pair in pairs {
                 let value = child(pair.value, at: .key(pair.key), spelled: "*", ours[pair.key], theirs[pair.key], base?[pair.key], under: values, settled: &settled)
@@ -295,7 +295,7 @@ extension JSONSchema {
         for segment in path {
             current = switch (current?.unwrapped, segment) {
             case (.object(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
-            case (.dictionary(let value)?, .key): value
+            case (.dictionary(let value, _)?, .key): value
             case (.array(let element)?, .index), (.set(let element)?, .index): element
             default: nil
             }
@@ -313,7 +313,7 @@ extension JSONSchema {
             case (.object(let properties, _)?, .key(let key)):
                 spelled.append(segment)
                 current = properties.first { $0.key == key }?.value
-            case (.dictionary(let value)?, .key):
+            case (.dictionary(let value, _)?, .key):
                 spelled.append("*")
                 current = value
             case (.array(let element)?, .index), (.set(let element)?, .index):

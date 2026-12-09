@@ -83,8 +83,12 @@ private extension JSONSchema {
             (cases?.contains(value) ?? true) && (format?.accepts(value) ?? true)
         case (.array(let element), .array(let values)), (.set(let element), .array(let values)):
             values.allSatisfy(element.describes)
-        case (.dictionary(let element), .object(let pairs)):
-            pairs.allSatisfy { element.describes($0.value) }
+        case (.dictionary(let element, let keys), .object(let pairs)):
+            pairs.allSatisfy { pair in
+                // An integer key is the text of a number.
+                let key: JSONRepresentation = if case .integer = keys { .number(pair.key) } else { .string(pair.key) }
+                return keys.describes(key) && element.describes(pair.value)
+            }
         case (.object(let properties, _), .object(let pairs)):
             pairs.allSatisfy { pair in properties.contains { $0.key == pair.key } }
                 && properties.allSatisfy { property in

@@ -14,6 +14,8 @@ extension JSONSchema {
     /// - A string with a `format` must parse as that type, with
     ///   `UUID(uuidString:)`, `URL(string:)` or `Data(base64Encoded:)`.
     /// - A `set` must not repeat an element, comparing numbers by value.
+    /// - A dictionary's every key must match its key schema. An integer key
+    ///   must read as an `Int`, as `JSONDecoder` requires.
     ///
     /// `Float` has no bounds in a schema, so `1e39` is reported as
     /// decodable by a `Float` property.
@@ -29,6 +31,15 @@ extension JSONSchema {
 }
 
 private extension JSONSchema {
+    /// Whether a dictionary with this key schema decodes the object key
+    /// `text`. An integer key must read as a whole number, as `Int(_:)` reads
+    /// it, before its cases and bounds are checked.
+    func contains(key text: String) -> Bool {
+        guard case .integer = flattened else { return contains(.string(text)) }
+        guard let integer = Int64(text) else { return false }
+        return contains(.number(String(integer)))
+    }
+
     /// Whether this schema contains `value`, where `scope` holds each
     /// enclosing titled object by its anchor, for references to find.
     func contains(_ value: JSONRepresentation, in scope: [String: JSONSchema]) -> Bool {
@@ -59,8 +70,8 @@ private extension JSONSchema {
             return elements.allSatisfy { items.contains($0, in: scope) } && elements.indices.allSatisfy { index in
                 elements[..<index].allSatisfy { !$0.isEquivalent(to: elements[index]) }
             }
-        case let (.dictionary(values), .object(pairs)):
-            return pairs.allSatisfy { values.contains($0.value, in: scope) }
+        case let (.dictionary(values, keys), .object(pairs)):
+            return pairs.allSatisfy { keys.contains(key: $0.key) && values.contains($0.value, in: scope) }
         case let (.object(properties, _), .object):
             return properties.allSatisfy { property in
                 guard let written = value[property.key] else { return property.value.isOptional }
