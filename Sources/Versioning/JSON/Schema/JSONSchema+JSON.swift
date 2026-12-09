@@ -76,29 +76,10 @@ extension JSONSchema {
             guard options.count == 2, options[1] == Self.null.body, let wrapped = JSONSchema(json: options[0]) else { return nil }
             schema = .optional(wrapped)
             allowedKeys = ["anyOf"]
-        } else if case .array(let alternatives)? = json["oneOf"] {
-            // An enum's cases, as `body` writes them: each alternative requires its own case key, holding its payload,
-            // and refuses every other case key.
-            let names: [String] = alternatives.compactMap { $0["required"]?.arrayValue?.first?.stringValue }
-            guard !alternatives.isEmpty, names.count == alternatives.count, Set(names).count == names.count else { return nil }
-            var cases: Properties = []
-            for (name, alternative) in zip(names, alternatives) {
-                guard case .object(let parts) = alternative, Set(parts.map(\.key)) == ["type", "properties", "required"],
-                      alternative["type"] == "object", alternative["required"] == .array([.string(name)]),
-                      case .object(let properties)? = alternative["properties"],
-                      properties.count == names.count, Set(properties.map(\.key)) == Set(names),
-                      properties.allSatisfy({ $0.key == name || $0.value == .bool(false) }),
-                      let payload = alternative["properties"]?[name].flatMap(JSONSchema.init(json:))
-                else { return nil }
-                cases.append((key: name, value: payload))
-            }
-            let title: String?
-            switch json["title"] {
-            case nil: title = nil
-            case .string(let text)?: title = text
-            default: return nil
-            }
-            schema = .cases(cases, title: title)
+        } else if json["oneOf"] != nil {
+            // Read apart from the rest, so this initializer's frame stays small for deeply nested schemas.
+            guard let cases = JSONSchema(oneOf: json) else { return nil }
+            schema = cases
             allowedKeys = ["oneOf", "title", "$anchor"]
         } else {
             guard case .string(let type)? = json["type"] else { return nil }
@@ -124,10 +105,9 @@ extension JSONSchema {
                 guard let cases = Self.cases(from: json, \.stringValue), let format = Self.format(from: json) else { return nil }
                 schema = .string(cases: cases, format: format, title: title)
             case "array":
-                if case .array(let positions)? = json["prefixItems"] {
-                    let items: [JSONSchema] = positions.compactMap(JSONSchema.init(json:))
-                    guard !items.isEmpty, items.count == positions.count, json["minItems"]?.int64Value == Int64(items.count) else { return nil }
-                    schema = .tuple(items)
+                if json["prefixItems"] != nil {
+                    guard let tuple = JSONSchema(prefixItems: json) else { return nil }
+                    schema = tuple
                 } else {
                     guard let items = json["items"].flatMap(JSONSchema.init(json:)),
                           case .bool(let isUnique) = json["uniqueItems"] ?? false
@@ -212,26 +192,8 @@ extension JSONSchema {
             assert(!items.isEmpty, "JSONSchema.tuple has no positions, which JSON Schema prefixItems does not allow")
             return ["type": "array", "prefixItems": .array(items.map(\.body)), "minItems": .number(String(items.count))]
         case .cases(let cases, let title):
-            assert(Set(cases.map(\.key)).count == cases.count, "JSONSchema.cases has duplicate case names")
-            var object: JSONRepresentation.Object = []
-            if let title {
-                object.append((key: "title", value: .string(title)))
-                if cases.contains(where: { $0.value.references(Self.anchor(title)) }) {
-                    object.append((key: "$anchor", value: .string(Self.anchor(title))))
-                }
-            }
-            // Sorted by case name, so equal schemas write equal JSON. Each alternative requires its own case key and
-            // refuses the others, as a synthesized `init(from:)` reads exactly one case.
-            let sorted = cases.sorted { $0.key < $1.key }
-            let alternatives: [JSONRepresentation] = sorted.map { written in
-                let properties: JSONRepresentation.Object = sorted.map { other in
-                    (key: other.key, value: other.key == written.key ? written.value.body : .bool(false))
-                }
-                return .object([(key: "type", value: "object"), (key: "properties", value: .object(properties)),
-                                (key: "required", value: .array([.string(written.key)]))])
-            }
-            object.append((key: "oneOf", value: .array(alternatives)))
-            return .object(object)
+            // Written apart from the rest, so this property's frame stays small for deeply nested schemas.
+            return Self.oneOf(cases, title: title)
         case let .dictionary(values, keys):
             var object: JSONRepresentation.Object = [(key: "type", value: "object"), (key: "additionalProperties", value: values.body)]
             // A `String` key needs no `propertyNames`, as every object key is a string.
@@ -277,6 +239,66 @@ extension JSONSchema {
         var object = Self.scalar("string", title: title, cases: cases?.sorted().map { .string(String($0)) })
         object.append((key: "pattern", value: .string(Self.integerKeyPattern)))
         return .object(object)
+    }
+
+    /// An enum's cases as `oneOf`, sorted by case name, so equal schemas
+    /// write equal JSON. Each alternative requires its own case key and
+    /// refuses the others, as a synthesized `init(from:)` reads exactly one
+    /// case.
+    static func oneOf(_ cases: Properties, title: String?) -> JSONRepresentation {
+        assert(Set(cases.map(\.key)).count == cases.count, "JSONSchema.cases has duplicate case names")
+        var object: JSONRepresentation.Object = []
+        if let title {
+            object.append((key: "title", value: .string(title)))
+            if cases.contains(where: { $0.value.references(Self.anchor(title)) }) {
+                object.append((key: "$anchor", value: .string(Self.anchor(title))))
+            }
+        }
+        let sorted = cases.sorted { $0.key < $1.key }
+        let alternatives: [JSONRepresentation] = sorted.map { written in
+            let properties: JSONRepresentation.Object = sorted.map { other in
+                (key: other.key, value: other.key == written.key ? written.value.body : .bool(false))
+            }
+            return .object([(key: "type", value: "object"), (key: "properties", value: .object(properties)),
+                            (key: "required", value: .array([.string(written.key)]))])
+        }
+        object.append((key: "oneOf", value: .array(alternatives)))
+        return .object(object)
+    }
+
+    /// Reads a tuple, written as `prefixItems` with a `minItems` of their count.
+    init?(prefixItems json: JSONRepresentation) {
+        guard case .array(let positions)? = json["prefixItems"] else { return nil }
+        let items: [JSONSchema] = positions.compactMap(JSONSchema.init(json:))
+        guard !items.isEmpty, items.count == positions.count, json["minItems"]?.int64Value == Int64(items.count) else { return nil }
+        self = .tuple(items)
+    }
+
+    /// Reads an enum's cases, as ``oneOf(_:title:)`` writes them: each
+    /// alternative requires its own case key, holding its payload, and
+    /// refuses every other case key.
+    init?(oneOf json: JSONRepresentation) {
+        guard case .array(let alternatives)? = json["oneOf"] else { return nil }
+        let names: [String] = alternatives.compactMap { $0["required"]?.arrayValue?.first?.stringValue }
+        guard !alternatives.isEmpty, names.count == alternatives.count, Set(names).count == names.count else { return nil }
+        var cases: Properties = []
+        for (name, alternative) in zip(names, alternatives) {
+            guard case .object(let parts) = alternative, Set(parts.map(\.key)) == ["type", "properties", "required"],
+                  alternative["type"] == "object", alternative["required"] == .array([.string(name)]),
+                  case .object(let properties)? = alternative["properties"],
+                  properties.count == names.count, Set(properties.map(\.key)) == Set(names),
+                  properties.allSatisfy({ $0.key == name || $0.value == .bool(false) }),
+                  let payload = alternative["properties"]?[name].flatMap(JSONSchema.init(json:))
+            else { return nil }
+            cases.append((key: name, value: payload))
+        }
+        let title: String?
+        switch json["title"] {
+        case nil: title = nil
+        case .string(let text)?: title = text
+        default: return nil
+        }
+        self = .cases(cases, title: title)
     }
 
     /// Reads a dictionary's `propertyNames`, as ``propertyNames`` writes it:
