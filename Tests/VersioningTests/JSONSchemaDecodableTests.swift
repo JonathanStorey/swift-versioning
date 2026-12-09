@@ -95,6 +95,8 @@ private struct WithDictionary: Codable {
     var counts: [String: Int]
 }
 
+private enum Weekday: String, Codable, CodingKeyRepresentable { case monday, tuesday }
+
 private struct WithMood: Codable {
     var mood: Mood
 }
@@ -220,8 +222,14 @@ private struct Pair: Decodable {
         #expect(try JSONSchema(for: [String: [String: Bool?]].self) == .dictionary(.dictionary(.optional(.boolean))))
     }
 
-    @Test func otherDictionariesThrow() {
-        #expect(throws: DecodingError.self) { try JSONSchema(for: [Int: String].self) }
+    @Test func dictionariesKeyedByCodingKeysRecordTheirValues() throws {
+        #expect(try JSONSchema(for: [Int: String].self) == .dictionary(.string()))
+        #expect(try JSONSchema(for: [Weekday: Int].self) == .dictionary(.integer()))
+    }
+
+    @Test func dictionariesWrittenAsArraysThrow() {
+        // `JSONEncoder` writes these keys and values in turn in an array, read by position.
+        #expect(throws: DecodingError.self) { try JSONSchema(for: [UUID: String].self) }
     }
 
     @Test func rawValueEnumsWithoutCaseIterableThrow() {

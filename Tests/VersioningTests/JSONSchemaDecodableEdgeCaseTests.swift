@@ -252,7 +252,7 @@ private struct Trunk: Codable {
             Issue.record("Expected an error")
         } catch DecodingError.dataCorrupted(let context) {
             #expect(context.debugDescription.contains("placeholder"))
-            #expect(context.debugDescription.contains("Other types that validate"))
+            #expect(context.debugDescription.contains("JSONDefaultable"))
         } catch {
             Issue.record("Unexpected error: \(error)")
         }

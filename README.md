@@ -150,7 +150,7 @@ JSON's shape:
 | `Int8`, `UInt16`, … | `.integer(minimum: -128, maximum: 127)` | `"minimum"`, `"maximum"` |
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
-| `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
+| `[String: Value]`, `[Int: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
 
 A struct, class or raw-value enum also records its Swift name as a `title`,
 such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
@@ -184,6 +184,30 @@ write `"x-cloudkit": ["queryable", "sortable"]`, and a repeated flag or text
 is kept once. Two different texts for `description` or `$comment`, or
 `readOnly` with `writeOnly`, throw. Like
 `title`, annotations never change equality, compatibility, merging or `id`.
+
+A dictionary keyed by any `CodingKeyRepresentable` type records the same
+way, since `JSONEncoder` writes it as an object. Other keys are written as an
+array of keys and values in turn, which has no schema.
+
+`JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
+values: `""`, `0` and `false`. A type those cannot build is built from its
+`JSONDefaultable.defaultValue` instead. That covers a raw-value enum whose
+empty raw value is not a case, which records its raw type (or conform it to
+`CaseIterable` to list its cases), a type that rejects empty values, and an
+enum with associated values, whose keys are only known at run time, so it
+records `.any`:
+
+```swift
+enum Shape: Codable, JSONDefaultable {
+    case circle(radius: Double)
+    case square(side: Double)
+    static var defaultValue: Shape { .circle(radius: 1) }
+}
+
+try JSONSchema(for: Shape.self)   // .any
+```
+
+Without the conformance, such a type throws.
 
 A type that holds itself through an `Optional`, `Array`, `Set` or
 `Dictionary`, such as a tree node's children, records a reference to itself
