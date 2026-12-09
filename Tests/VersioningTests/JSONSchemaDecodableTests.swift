@@ -97,6 +97,10 @@ private struct WithDictionary: Codable {
 
 private enum Weekday: String, Codable, CodingKeyRepresentable { case monday, tuesday }
 
+private enum Planet: String, Codable, CodingKeyRepresentable, CaseIterable { case mercury, venus }
+
+private enum Level: Int, Codable, CodingKeyRepresentable, CaseIterable { case low = 1, high = 2 }
+
 private struct WithMood: Codable {
     var mood: Mood
 }
@@ -222,9 +226,35 @@ private struct Pair: Decodable {
         #expect(try JSONSchema(for: [String: [String: Bool?]].self) == .dictionary(.dictionary(.optional(.boolean))))
     }
 
-    @Test func dictionariesKeyedByCodingKeysRecordTheirValues() throws {
-        #expect(try JSONSchema(for: [Int: String].self) == .dictionary(.string()))
-        #expect(try JSONSchema(for: [Weekday: Int].self) == .dictionary(.integer()))
+    @Test func dictionariesKeyedByCodingKeysRecordTheirKeysAndValues() throws {
+        #expect(try JSONSchema(for: [String: Int].self) == .dictionary(.integer(), keys: .string()))
+        #expect(try JSONSchema(for: [Int: String].self) == .dictionary(.string(), keys: .integer()))
+        #expect(try JSONSchema(for: [Weekday: Int].self) == .dictionary(.integer(), keys: .string()))
+        #expect(try JSONSchema(for: [Planet: Int].self) == .dictionary(.integer(), keys: .string(cases: ["mercury", "venus"])))
+        #expect(try JSONSchema(for: [Level: Bool].self) == .dictionary(.boolean, keys: .integer(cases: [1, 2])))
+        #expect(try JSONSchema(for: [Int: String].self) != JSONSchema(for: [String: String].self))
+    }
+
+    @Test func dictionaryKeysKeepTheirEnumTitle() throws {
+        guard case .dictionary(_, let keys) = try JSONSchema(for: [Planet: Int].self) else { Issue.record("Not a dictionary"); return }
+        #expect(keys.title == "Planet")
+    }
+
+    @Test func containsAgreesWithJSONDecoderOnDictionaryKeys() throws {
+        let texts = [#"{"1":"a","-2":"b"}"#, #"{"+3":"a"}"#, #"{"abc":"a"}"#, #"{"1.5":"a"}"#, #"{" 1":"a"}"#, #"{"":"a"}"#,
+                     #"{"mercury":"a"}"#, #"{"pluto":"a"}"#, #"{"2":"a"}"#, #"{"3":"a"}"#]
+        func agrees<Key: Codable & Hashable>(_ type: [Key: String].Type) throws {
+            let schema = try JSONSchema(for: type)
+            for text in texts {
+                let decodes = (try? JSONDecoder().decode(type, from: Data(text.utf8))) != nil
+                let json = try JSONDecoder().decode(JSONRepresentation.self, from: Data(text.utf8))
+                #expect(schema.contains(json) == decodes, "\(type) \(text)")
+            }
+        }
+        try agrees([String: String].self)
+        try agrees([Int: String].self)
+        try agrees([Planet: String].self)
+        try agrees([Level: String].self)
     }
 
     @Test func dictionariesWrittenAsArraysThrow() {
@@ -236,8 +266,8 @@ private struct Pair: Decodable {
         #expect(throws: DecodingError.self) { try JSONSchema(for: WithMood.self) }
     }
 
-    @Test func positionalArraysThrow() {
-        #expect(throws: DecodingError.self) { try JSONSchema(for: Pair.self) }
+    @Test func positionalArraysRecordATuple() throws {
+        #expect(try JSONSchema(for: Pair.self) == .tuple([.integer(), .integer()]))
     }
 }
 

@@ -21,7 +21,7 @@ extension JSONSchema {
     ///   an unsigned one records a minimum of 0.
     /// - A `Set` records ``set(_:)``, and a `Dictionary` keyed by `String`,
     ///   `Int` or another `CodingKeyRepresentable` type, which `JSONEncoder`
-    ///   writes as an object, records ``dictionary(_:)``.
+    ///   writes as an object, records ``dictionary(_:keys:)``.
     /// - A type that holds itself through an `Optional`, `Array`, `Set` or
     ///   `Dictionary`, such as a tree node's children, records a
     ///   ``reference(_:)`` to itself there.
@@ -33,17 +33,27 @@ extension JSONSchema {
     ///   such as `{"x-flag": true}`.
     /// - A `CaseIterable` raw-value enum records its raw values as the only
     ///   allowed values, for example `.string(cases: ["red", "green"])`.
-    /// - A type the placeholders cannot build, such as a raw-value enum whose
-    ///   placeholder (`""` or `0`) is not a case, or an enum with associated
-    ///   values, which reads its keys at runtime, is built from its
-    ///   ``JSONDefaultable/defaultValue``. A raw-value type records its raw
-    ///   type, and any other records ``any``, since its shape cannot be read.
+    /// - A `CaseIterable` enum without raw values, which `JSONEncoder` writes
+    ///   as an object whose one key is its case, records
+    ///   ``cases(_:title:)``. `allCases` lists one value of each case, with
+    ///   any payloads: each is encoded to learn its key, then decoded to
+    ///   record its payload. A case may hold the enum itself, as an
+    ///   `indirect` case does, which records a ``reference(_:)``.
+    /// - An array decoded by position, such as `CGPoint`'s `[x, y]`, records
+    ///   ``tuple(_:)``.
+    /// - A type the placeholders cannot build, such as one that rejects an
+    ///   empty string, is built from its ``JSONDefaultable/defaultValue``. A
+    ///   raw-value type records its raw type, and any other records ``any``,
+    ///   since its shape cannot be read.
     /// - Throws `DecodingError.dataCorrupted` for what `JSONSchema` cannot
     ///   describe: a type that holds itself other than through an `Optional`,
-    ///   `Array`, `Set` or `Dictionary`, a type the placeholders cannot build
-    ///   that is not `JSONDefaultable`, and arrays decoded by position. An
-    ///   error the type throws itself is wrapped as the `underlyingError` of a
-    ///   `.dataCorrupted`, so every failure is a `DecodingError`.
+    ///   `Array`, `Set`, `Dictionary` or an enum's case, a type the
+    ///   placeholders cannot build that is not `JSONDefaultable`, and an enum
+    ///   that does not list its cases with `CaseIterable`, even when it is
+    ///   `JSONDefaultable`, since its schema would accept values it does not
+    ///   decode. An error the type throws itself is wrapped as the
+    ///   `underlyingError` of a `.dataCorrupted`, so every failure is a
+    ///   `DecodingError`.
     public init<T: Decodable>(for type: T.Type) throws {
         let recorder = SchemaRecorder(codingPath: [], context: SchemaRecorder.Context())
         _ = try recorder.decode(type)
@@ -163,7 +173,9 @@ private final class SchemaRecorder: Decoder {
         case scalar(JSONSchema)
         case object([(key: String, recorder: SchemaRecorder)], readsAllKeys: Bool)
         case array(SchemaRecorder?)
-        case dictionary(SchemaRecorder)
+        /// An array decoded by position, one recorder for each.
+        case tuple([SchemaRecorder])
+        case dictionary(SchemaRecorder, keys: JSONSchema)
         case reference(String)
     }
 
@@ -182,6 +194,9 @@ private final class SchemaRecorder: Decoder {
     /// The annotations of every ``JSONAnnotatable`` type recorded here,
     /// combined when the schema is built.
     var annotations: [JSONAnnotation] = []
+    /// The one key a keyed container reports in `allKeys`, while an enum's
+    /// case is recorded, so its synthesized `init(from:)` decodes that case.
+    var caseKey: String?
 
     init(codingPath: [any CodingKey], context: Context) {
         self.codingPath = codingPath
@@ -209,7 +224,7 @@ extension SchemaRecorder {
         if let value = try foundationPlaceholder(type) { return value }
         if let empty = try referencing(type) { return empty }
         if let dictionary = type as? any KeyedDictionary.Type {
-            let element = try values().decode(dictionary.valueType)
+            let element = try values(keys: dictionary.keySchema).decode(dictionary.valueType)
             // A placeholder with unique values holds its one value at `"*"`, where its path says it is, which only a
             // `String` key can name.
             let filled = context.usesUniqueScalars ? dictionary.init(placeholder: element) ?? dictionary.init() : dictionary.init()
@@ -217,20 +232,51 @@ extension SchemaRecorder {
             return value
         }
 
+        let enumeration = type as? any (CaseIterable & Encodable).Type
+        let caseKeys: [String]? = enumeration?.caseKeys
         let id = ObjectIdentifier(type)
         guard context.visiting.insert(id).inserted else {
-            throw unsupported("\(T.self) contains itself other than through an Optional, Array, Set or Dictionary, so no value of it can be finite.")
+            // An enum's case may hold the enum itself, as an `indirect` case does, since another case ends it.
+            if caseKeys != nil, let first = enumeration?.firstCase as? T {
+                kind = .reference(JSONSchema.anchor(String(describing: type)))
+                return first
+            }
+            throw unsupported("\(T.self) contains itself other than through an Optional, Array, Set, Dictionary or another case of a CaseIterable enum, so no value of it can be finite.")
         }
         defer { context.visiting.remove(id) }
 
         let value: T
-        do {
-            value = try construct(type)
-        } catch where context.usesUniqueScalars {
-            // A type that rejects a unique placeholder gets the plain ones.
-            context.usesUniqueScalars = false
-            defer { context.usesUniqueScalars = true }
-            value = try construct(type)
+        if let caseKeys {
+            // An enum written as an object whose one key is its case: each case is decoded once, reporting only its
+            // key, and records its payload.
+            var cases: JSONSchema.Properties = []
+            var first: T?
+            for key in caseKeys {
+                let recorder = SchemaRecorder(codingPath: codingPath, context: context)
+                recorder.caseKey = key
+                let built: T = try recorder.construct(type)
+                first = first ?? built
+                guard case .object(let properties, _) = recorder.kind, let payload = properties.first(where: { $0.key == key }) else {
+                    throw unsupported("\(T.self) did not decode its case \"\(key)\" from a keyed container, as a synthesized Codable enum does.")
+                }
+                cases.append((key: key, value: try payload.recorder.schema()))
+            }
+            guard let first else { throw unsupported("\(T.self) lists no cases in allCases.") }
+            kind = .scalar(.cases(cases, title: String(describing: type)))
+            value = first
+        } else {
+            do {
+                value = try construct(type)
+            } catch where context.usesUniqueScalars {
+                // A type that rejects a unique placeholder gets the plain ones.
+                context.usesUniqueScalars = false
+                defer { context.usesUniqueScalars = true }
+                value = try construct(type)
+            }
+        }
+        // A raw-value enum is a closed set of values, which only `CaseIterable` lists.
+        if type is any RawRepresentable.Type, !(type is any CaseIterable.Type), Mirror(reflecting: value).displayStyle == .enum {
+            throw unsupported("\(T.self) is a raw-value enum that does not list its cases, so its schema would accept any raw value. Conform it to CaseIterable.")
         }
         // A type that read its keys at runtime has no shape to describe, and its default says it may be anything.
         if case .object(_, readsAllKeys: true) = kind, type is any JSONDefaultable.Type { forgetContents() }
@@ -280,6 +326,10 @@ extension SchemaRecorder {
             // A unique placeholder may be what was rejected, so the plain ones are tried before the default.
             if !context.usesUniqueScalars, let defaultValue = (type as? any JSONDefaultable.Type)?.defaultValue as? T {
                 if case .scalar = kind { return defaultValue }
+                // An enum's cases are known, so it describes them rather than any value.
+                if Mirror(reflecting: defaultValue).displayStyle == .enum {
+                    throw unsupported(Self.listCases(of: T.self))
+                }
                 forgetContents()
                 return defaultValue
             }
@@ -287,11 +337,16 @@ extension SchemaRecorder {
                 throw unsupported("\(T.self) rejected the recorder's placeholder value (an empty string, zero or false). A raw-value enum can conform to CaseIterable to supply a real case, and any type to JSONDefaultable to supply its default.")
             }
             if case .object(_, readsAllKeys: true) = kind {
-                throw unsupported("\(T.self) reads its keys at runtime, as an enum with associated values does. Conform it to JSONDefaultable, whose default stands in for it.")
+                throw unsupported("\(Self.listCases(of: T.self)) A type that is not an enum can conform to JSONDefaultable, whose default stands in for any value.")
             }
             // Every failure is a `DecodingError`, as with `JSONDecoder`.
             throw error as? DecodingError ?? .dataCorrupted(.init(codingPath: codingPath, debugDescription: "\(T.self) threw an error while being recorded.", underlyingError: error))
         }
+    }
+
+    /// The error message for an enum that reads its case at runtime without listing its cases.
+    static func listCases(of type: Any.Type) -> String {
+        "\(type) reads its keys at runtime, as an enum without raw values does. Conform it to CaseIterable and Encodable, listing one value of each case in allCases (the payloads may be any values), so its schema lists the cases."
     }
 
     /// Forgets what this position recorded on its way to failing, and what was found inside it, so it records
@@ -384,21 +439,38 @@ extension SchemaRecorder {
     }
 
     func element() throws -> SchemaRecorder {
-        try beginArray()
-        if case .array(let element?) = kind { return element }
-        let element = SchemaRecorder(codingPath: codingPath + [JSONRepresentation.Path.Segment.index(0)], context: context)
-        kind = .array(element)
-        return element
+        try element(at: 0)
     }
 
-    /// The recorder for a dictionary's values, whose path ends in `"*"`.
-    func values() throws -> SchemaRecorder {
+    /// The recorder for the element at `index`. An array has one element type, at index 0, so decoding a second
+    /// element without checking `isAtEnd` makes it a tuple read by position, as `CGPoint` reads `[x, y]`.
+    func element(at index: Int) throws -> SchemaRecorder {
+        try beginArray()
+        var elements: [SchemaRecorder] = switch kind {
+        case .array(let element?): [element]
+        case .tuple(let elements): elements
+        default: []
+        }
+        while elements.count <= index {
+            elements.append(SchemaRecorder(codingPath: codingPath + [JSONRepresentation.Path.Segment.index(elements.count)], context: context))
+        }
+        if case .tuple = kind {
+            kind = .tuple(elements)
+        } else {
+            kind = elements.count == 1 ? .array(elements[0]) : .tuple(elements)
+        }
+        return elements[index]
+    }
+
+    /// The recorder for the values of a dictionary whose keys have the
+    /// schema `keys`. Its path ends in `"*"`.
+    func values(keys: JSONSchema) throws -> SchemaRecorder {
         switch kind {
         case .unknown:
             let values = SchemaRecorder(codingPath: codingPath + [JSONRepresentation.Path.Segment.key("*")], context: context)
-            kind = .dictionary(values)
+            kind = .dictionary(values, keys: keys)
             return values
-        case .dictionary(let values):
+        case .dictionary(let values, let recorded) where recorded == keys:
             return values
         default:
             throw unsupported("The value was decoded as more than one kind.")
@@ -431,8 +503,10 @@ extension SchemaRecorder {
         case .array(let element):
             guard let element else { throw unsupported("No array element was decoded.") }
             base = isUnique ? .set(try element.schema()) : .array(try element.schema())
-        case .dictionary(let values):
-            base = .dictionary(try values.schema())
+        case .tuple(let elements):
+            base = .tuple(try elements.map { try $0.schema() })
+        case .dictionary(let values, let keys):
+            base = .dictionary(try values.schema(), keys: keys)
         case .reference(let anchor):
             base = .reference(anchor)
         }
@@ -462,7 +536,7 @@ private extension SchemaRecorder {
     func beginArray() throws {
         switch kind {
         case .unknown: kind = .array(nil)
-        case .array: break
+        case .array, .tuple: break
         default: throw unsupported("The value was decoded as more than one kind.")
         }
     }
@@ -497,8 +571,8 @@ extension SchemaRecorder {
         case .array, .set:
             try element().kind = reference
             isUnique = container.shape == .set
-        case .dictionary:
-            try values().kind = reference
+        case .dictionary(let keys):
+            try values(keys: keys).kind = reference
         }
         return container.empty as? T
     }
@@ -512,7 +586,7 @@ private protocol Holder {
     static var empty: Self { get }
 }
 
-private enum HolderShape { case optional, array, set, dictionary }
+private enum HolderShape: Equatable { case optional, array, set, dictionary(keys: JSONSchema) }
 
 extension Optional: Holder {
     static var heldType: Any.Type { Wrapped.self }
@@ -534,18 +608,47 @@ extension Set: Holder {
 
 extension Dictionary: Holder where Key: CodingKeyRepresentable {
     static var heldType: Any.Type { Value.self }
-    fileprivate static var shape: HolderShape { .dictionary }
+    fileprivate static var shape: HolderShape { .dictionary(keys: keySchema) }
     static var empty: Self { [:] }
 }
 
 /// A dictionary keyed by `String`, `Int` or another `CodingKeyRepresentable`
 /// type, which `JSONEncoder` writes as an object with any keys.
 private protocol KeyedDictionary {
+    static var keySchema: JSONSchema { get }
     static var valueType: any Decodable.Type { get }
     init()
     /// The dictionary holding `value` at `"*"`, or `nil` when its key cannot
     /// be `"*"`, such as an `Int`.
     init?(placeholder value: Any)
+}
+
+extension Dictionary where Key: CodingKeyRepresentable {
+    /// The schema of the text `JSONEncoder` writes for each key: any text for
+    /// a `String`, a whole number for an `Int`, and the raw values of a
+    /// raw-value enum, listed when it is `CaseIterable`, as its default
+    /// `CodingKeyRepresentable` conformance reads them. Any other key type
+    /// reads its key in `init?(codingKey:)`, which only running it can
+    /// check, so it accepts any text.
+    fileprivate static var keySchema: JSONSchema {
+        if Key.self == Int.self { return .integer() }
+        return (Key.self as? any RawRepresentable.Type)?.keySchema ?? .string()
+    }
+}
+
+private extension RawRepresentable {
+    /// The key schema of a `String` or `Int` raw-value type, with its raw
+    /// values as cases when it is `CaseIterable`, or `nil` for any other raw
+    /// type.
+    static var keySchema: JSONSchema? {
+        let title = String(describing: Self.self)
+        let values: [Any]? = rawValues(of: Self.self)
+        switch RawValue.self {
+        case is String.Type: return .string(cases: values.map { Set($0.compactMap { $0 as? String }) }, title: title)
+        case is Int.Type: return .integer(cases: values.map { Set($0.compactMap { ($0 as? Int).map { Int64($0) } }) }, title: title)
+        default: return nil
+        }
+    }
 }
 
 extension Dictionary: KeyedDictionary where Key: CodingKeyRepresentable, Value: Decodable {
@@ -567,6 +670,24 @@ private extension JSONSchema {
         }
         return .integer(minimum: Int64(T.min), maximum: Int64(T.max))
     }
+}
+
+private extension CaseIterable where Self: Encodable {
+    /// The key of each case, for an enum that `JSONEncoder` writes as an
+    /// object whose one key is its case, as a synthesized `Codable` enum
+    /// without raw values does. `nil` for any other shape, such as a
+    /// raw-value enum, which writes its raw value.
+    static var caseKeys: [String]? {
+        let keys: [String] = allCases.compactMap { value in
+            guard case .object(let pairs)? = try? JSONRepresentation(value), pairs.count == 1 else { return nil }
+            return pairs[0].key
+        }
+        guard !keys.isEmpty, keys.count == allCases.count, Set(keys).count == keys.count else { return nil }
+        return keys
+    }
+
+    /// The first case, which stands in for the enum where it holds itself.
+    static var firstCase: Any? { allCases.first }
 }
 
 /// The first two cases of a `CaseIterable` type, or `nil` for any other type.
@@ -596,6 +717,7 @@ private struct KeyedRecorder<Key: CodingKey>: KeyedDecodingContainerProtocol {
     var codingPath: [any CodingKey] { recorder.codingPath }
 
     var allKeys: [Key] {
+        if let caseKey = recorder.caseKey { return Key(stringValue: caseKey).map { [$0] } ?? [] }
         recorder.readAllKeys()
         return []
     }
@@ -666,16 +788,14 @@ private struct UnkeyedRecorder: UnkeyedDecodingContainer {
     var count: Int? { nil }
     var isAtEnd: Bool { currentIndex > 0 }
 
+    /// The next element's recorder. After the first, the array is read by position, as a tuple.
     private mutating func nextElement() throws -> SchemaRecorder {
-        guard currentIndex == 0 else {
-            throw recorder.unsupported("The array is decoded by position. JSONSchema arrays have a single element type.")
-        }
-        currentIndex += 1
-        return try recorder.element()
+        defer { currentIndex += 1 }
+        return try recorder.element(at: currentIndex)
     }
 
     mutating func decodeNil() throws -> Bool {
-        try recorder.element().isOptional = true
+        try recorder.element(at: currentIndex).isOptional = true
         return false
     }
 

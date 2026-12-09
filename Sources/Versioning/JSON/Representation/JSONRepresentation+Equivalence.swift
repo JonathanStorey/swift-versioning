@@ -33,7 +33,14 @@ extension JSONRepresentation {
             return self == .null || other == .null ? self == other : isEquivalent(to: other, under: wrapped)
         case let (.array(items)?, .array(lhs), .array(rhs)), let (.set(items)?, .array(lhs), .array(rhs)):
             return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.isEquivalent(to: $1, under: items) }
-        case let (.dictionary(values)?, .object(lhs), .object(rhs)):
+        case let (.tuple(items)?, .array(lhs), .array(rhs)):
+            // Only the positions the type reads count.
+            return lhs.count >= items.count && rhs.count >= items.count
+                && items.indices.allSatisfy { lhs[$0].isEquivalent(to: rhs[$0], under: items[$0]) }
+        case let (.cases(cases, _)?, .object, .object):
+            // Each case key is optional, so a case on one side only differs from a missing one.
+            return isEquivalent(to: other, under: .object(cases.map { (key: $0.key, value: $0.value.optionalized) }))
+        case let (.dictionary(values, _)?, .object(lhs), .object(rhs)):
             return lhs.count == rhs.count && lhs.allSatisfy { pair in
                 rhs.first { $0.key == pair.key }.map { $0.value.isEquivalent(to: pair.value, under: values) } ?? false
             }
