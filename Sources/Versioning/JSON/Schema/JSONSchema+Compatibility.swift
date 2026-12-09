@@ -14,6 +14,13 @@
 ///   and `Decimal` each decode any number.
 /// - An `array` accepts a `set`, but a `set` does not accept an `array`,
 ///   because `Set` would silently drop repeated elements.
+/// - A `tuple` accepts a longer one whose leading positions it accepts, as
+///   the decoder ignores the rest. An `array` accepts a `tuple` whose every
+///   position it accepts, but a `tuple` never accepts an `array`, which may
+///   be too short.
+/// - An enum's `cases` must know every case the other side can write, and
+///   accept each one's payload. Adding a case keeps old data readable, and
+///   removing one does not.
 /// - A dictionary's keys must be accepted as well as its values. A plain
 ///   `String` key accepts an `Int` key, whose text is a number, but an `Int`
 ///   key does not accept a `String` key.
@@ -100,6 +107,15 @@ private extension JSONSchema {
             return (format == nil || format == otherFormat) && Self.cases(cases, include: otherCases)
         case let (.array(items), .array(otherItems)), let (.array(items), .set(otherItems)), let (.set(items), .set(otherItems)):
             return items.isSuperset(of: otherItems, in: &references)
+        case let (.tuple(items), .tuple(otherItems)):
+            return items.count <= otherItems.count && zip(items, otherItems).allSatisfy { $0.isSuperset(of: $1, in: &references) }
+        case let (.array(items), .tuple(otherItems)):
+            return otherItems.allSatisfy { items.isSuperset(of: $0, in: &references) }
+        case let (.cases(cases, _), .cases(otherCases, _)):
+            return otherCases.allSatisfy { written in
+                guard let read = cases.first(where: { $0.key == written.key }) else { return false }
+                return read.value.isSuperset(of: written.value, in: &references)
+            }
         case let (.dictionary(values, keys), .dictionary(otherValues, otherKeys)):
             // A key is text, so a plain string key accepts every integer key, though an integer key never accepts a
             // string one. A listed string key is not compared with integers, which `Int` reads from text such as "+1".

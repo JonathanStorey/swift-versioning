@@ -73,7 +73,7 @@ private let keywords: [String: @Sendable (JSONRepresentation) -> Bool] = [
     "contentEncoding": { $0.stringValue != nil },
     "items": { $0.isSchema },
     "uniqueItems": { if case .bool = $0 { true } else { false } },
-    "properties": { if case .object(let pairs) = $0 { pairs.allSatisfy(\.value.isSchema) } else { false } },
+    "properties": { if case .object(let pairs) = $0 { pairs.allSatisfy { $0.value.isSchema || $0.value == false } } else { false } },
     "required": { value in
         guard let names = value.arrayValue?.compactMap(\.stringValue), names.count == value.arrayValue?.count else { return false }
         return Set(names).count == names.count
@@ -90,6 +90,15 @@ private let keywords: [String: @Sendable (JSONRepresentation) -> Bool] = [
         guard let options = value.arrayValue, !options.isEmpty else { return false }
         return options.allSatisfy(\.isSchema)
     },
+    "oneOf": { value in
+        guard let options = value.arrayValue, !options.isEmpty else { return false }
+        return options.allSatisfy(\.isSchema)
+    },
+    "prefixItems": { value in
+        guard let positions = value.arrayValue, !positions.isEmpty else { return false }
+        return positions.allSatisfy(\.isSchema)
+    },
+    "minItems": { ($0.int64Value ?? -1) >= 0 },
 ]
 
 private extension JSONRepresentation {
@@ -110,9 +119,10 @@ private extension JSONRepresentation {
             case "items", "additionalProperties" where value.isSchema, "propertyNames":
                 return value.unknownKeywords(isRoot: false)
             case "properties":
+                // The `false` schema, which refuses every value, has no keywords.
                 guard case .object(let properties) = value else { return [] }
-                return properties.flatMap { $0.value.unknownKeywords(isRoot: false) }
-            case "anyOf":
+                return properties.filter { $0.value != false }.flatMap { $0.value.unknownKeywords(isRoot: false) }
+            case "anyOf", "oneOf", "prefixItems":
                 return (value.arrayValue ?? []).flatMap { $0.unknownKeywords(isRoot: false) }
             default:
                 return []
@@ -132,6 +142,9 @@ private let corpus: [JSONSchema] = [
     .array(.string()), .set(.integer()), .dictionary(.optional(.number())), .optional(.set(.string(format: .uuid))),
     .dictionary(.string(), keys: .integer()), .dictionary(.boolean, keys: .integer(cases: [2, 1], title: "Level")),
     .dictionary(.integer(), keys: .string(cases: ["b", "a"], title: "Planet")), .dictionary(.string(), keys: .string(format: .uuid)),
+    .tuple([.number(), .optional(.string())]), .array(.tuple([.integer(), .integer()])),
+    .cases([(key: "circle", value: .object([(key: "radius", value: .number())])), (key: "none", value: .object([]))], title: "Shape"),
+    .optional(.cases([(key: "up", value: .object([]))])),
     .object([(key: "a", value: .string()), (key: "b", value: .optional(.dictionary(.array(.boolean))))]),
     .annotated(.string(), [.deprecated, .description("d"), .keyword("flag")]),
     .annotated(.optional(.integer()), [.comment("c"), .readOnly, .keyword("k", values: ["v"])]),
@@ -362,6 +375,10 @@ private let corpus: [JSONSchema] = [
             ("integer keys", try JSONSchema(for: [Int: String].self), [try json([1: "a", -2: "b"]), ["+3": "c"], [:]], [["abc": "x"], ["1.5": "x"], [" 1": "x"], ["1": 2]]),
             ("enum keys", .dictionary(.boolean, keys: .integer(cases: [1, 2])), [["1": true, "2": false]], [["3": true], ["a": true]]),
             ("string case keys", .dictionary(.integer(), keys: .string(cases: ["a", "b"])), [["a": 1]], [["c": 1]]),
+            ("tuple", .tuple([.number(), .string()]), [[1.5, "a"], [1, "b", true]], [[1.5], ["a", 1.5], [], ["x": 1]]),
+            ("cases", .cases([(key: "circle", value: .object([(key: "radius", value: .number())])), (key: "none", value: .object([]))]),
+             [["circle": ["radius": 2]], ["none": [:]], ["none": [:], "extra": 1]],
+             [[:], ["circle": ["radius": "x"]], ["circle": ["radius": 1], "none": [:]], ["square": [:]], "circle", ["none": .null]]),
             ("bounds", .integer(minimum: -1, maximum: 1), [-1, 0, 1, .number("1e0")], [-2, 2, 0.5]),
             ("any", .annotated(.any, [.keyword("flag", values: ["v"])]), [.null, true, 1, "a", [1, "b"], ["c": [.null]]], []),
         ]

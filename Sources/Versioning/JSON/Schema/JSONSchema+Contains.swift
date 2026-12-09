@@ -14,6 +14,10 @@ extension JSONSchema {
     /// - A string with a `format` must parse as that type, with
     ///   `UUID(uuidString:)`, `URL(string:)` or `Data(base64Encoded:)`.
     /// - A `set` must not repeat an element, comparing numbers by value.
+    /// - A `tuple` needs at least one element for each of its schemas, and
+    ///   ignores any more, as `JSONDecoder` does.
+    /// - An enum's `cases` needs exactly one of its case keys, as a
+    ///   synthesized `init(from:)` requires, holding that case's payload.
     /// - A dictionary's every key must match its key schema. An integer key
     ///   must read as an `Int`, as `JSONDecoder` requires.
     ///
@@ -66,6 +70,12 @@ private extension JSONSchema {
             return (cases?.contains(text) ?? true) && (format?.accepts(text) ?? true)
         case let (.array(items), .array(elements)):
             return elements.allSatisfy { items.contains($0, in: scope) }
+        case let (.tuple(items), .array(elements)):
+            return elements.count >= items.count && zip(items, elements).allSatisfy { $0.contains($1, in: scope) }
+        case let (.cases(cases, _), .object(pairs)):
+            let written = pairs.filter { pair in cases.contains { $0.key == pair.key } }
+            guard written.count == 1, let payload = cases.first(where: { $0.key == written[0].key })?.value else { return false }
+            return payload.contains(written[0].value, in: scope)
         case let (.set(items), .array(elements)):
             return elements.allSatisfy { items.contains($0, in: scope) } && elements.indices.allSatisfy { index in
                 elements[..<index].allSatisfy { !$0.isEquivalent(to: elements[index]) }

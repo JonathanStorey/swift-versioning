@@ -2,8 +2,8 @@
 ///
 /// The cases line up with ``JSONRepresentation`` and are written as JSON
 /// Schema draft 2020-12. A few differences follow Swift rather than JSON:
-/// `integer` and `number` are separate, `set` and `dictionary` have cases of
-/// their own, and there is no `required` list. Every property is required
+/// `integer` and `number` are separate, `set`, `tuple`, `dictionary` and an
+/// enum's `cases` have cases of their own, and there is no `required` list. Every property is required
 /// unless its schema is ``optional(_:)``.
 ///
 /// `title` names the Swift type a schema was recorded from, such as `Note`
@@ -33,11 +33,25 @@ public indirect enum JSONSchema: Sendable {
     /// says what the text holds, such as a `UUID`.
     case string(cases: Set<String>? = nil, format: Format? = nil, title: String? = nil)
     case array(JSONSchema)
+    /// An array read by position, with a schema for each, as `CGPoint` writes
+    /// `[x, y]` and `ClosedRange` writes `[lower, upper]`. It holds at least
+    /// as many elements as there are schemas, and `JSONDecoder` ignores any
+    /// more. Written as JSON Schema `prefixItems` with `minItems`.
+    case tuple([JSONSchema])
     /// An array whose elements are all different, as `Set` writes.
     case set(JSONSchema)
     /// An object. Property names must be unique, and writing ``json`` checks
     /// this in debug builds.
     case object(Properties, title: String? = nil)
+    /// An enum that `JSONEncoder` writes as an object with one key, its case,
+    /// holding the case's payload, as a synthesized `Codable` enum without
+    /// raw values does: `{"circle": {"radius": 2}}`, `{"point": {"_0": 1}}`
+    /// or `{"none": {}}`. Each pair is a case name and the schema of its
+    /// payload. A value holds exactly one of the cases' keys, and other keys
+    /// are ignored. Written as JSON Schema `oneOf`, one alternative per case.
+    /// `JSONSchema(for:)` records it from a `CaseIterable` enum, whose
+    /// `allCases` lists one value of each case.
+    case cases(Properties, title: String? = nil)
     /// An object with any keys and values of one schema, as a `Dictionary`
     /// keyed by `String`, `Int` or another `CodingKeyRepresentable` type
     /// writes. `keys` describes the text of each key: `.string()` for a
@@ -51,7 +65,7 @@ public indirect enum JSONSchema: Sendable {
     /// Nested optionals mean the same as one, as with `Int??` in JSON, so
     /// `.optional(.optional(x))` equals, hashes and writes as `.optional(x)`.
     case optional(JSONSchema)
-    /// The enclosing object whose `title` names `anchor`, written as
+    /// The enclosing object or enum whose `title` names `anchor`, written as
     /// `"$ref": "#<anchor>"`, so a recursive type, such as a tree node that
     /// holds its children, has a finite schema.
     case reference(String)
@@ -132,7 +146,7 @@ extension JSONSchema {
     /// The name of the Swift type this schema was recorded from, or `nil`.
     public var title: String? {
         switch self {
-        case .integer(_, _, _, let title), .string(_, _, let title), .object(_, let title): title
+        case .integer(_, _, _, let title), .string(_, _, let title), .object(_, let title), .cases(_, let title): title
         case .annotated(let schema, _): schema.title
         default: nil
         }
@@ -144,7 +158,9 @@ extension JSONSchema {
         case let .integer(cases, minimum, maximum, _): .integer(cases: cases, minimum: minimum, maximum: maximum)
         case let .string(cases, format, _): .string(cases: cases, format: format)
         case let .object(properties, _): .object(properties.map { (key: $0.key, value: $0.value.untitled) })
+        case let .cases(cases, _): .cases(cases.map { (key: $0.key, value: $0.value.untitled) })
         case .array(let items): .array(items.untitled)
+        case .tuple(let items): .tuple(items.map(\.untitled))
         case .set(let items): .set(items.untitled)
         case let .dictionary(values, keys): .dictionary(values.untitled, keys: keys.untitled)
         case .optional(let wrapped): .optional(wrapped.untitled)
@@ -158,7 +174,9 @@ extension JSONSchema {
         switch self {
         case .annotated(let schema, _): schema.unannotated
         case let .object(properties, title): .object(properties.map { (key: $0.key, value: $0.value.unannotated) }, title: title)
+        case let .cases(cases, title): .cases(cases.map { (key: $0.key, value: $0.value.unannotated) }, title: title)
         case .array(let items): .array(items.unannotated)
+        case .tuple(let items): .tuple(items.map(\.unannotated))
         case .set(let items): .set(items.unannotated)
         case let .dictionary(values, keys): .dictionary(values.unannotated, keys: keys.unannotated)
         case .optional(let wrapped): .optional(wrapped.unannotated)
@@ -180,7 +198,11 @@ extension JSONSchema {
     /// `scope` with this schema added under its anchor, when it is a titled
     /// object that references may point to.
     func scope(_ scope: [String: JSONSchema]) -> [String: JSONSchema] {
-        guard case .object(_, let title?) = flattened else { return scope }
+        let title: String? = switch flattened {
+        case .object(_, let title), .cases(_, let title): title
+        default: nil
+        }
+        guard let title else { return scope }
         var scope = scope
         scope[Self.anchor(title)] = flattened
         return scope
@@ -190,7 +212,8 @@ extension JSONSchema {
     func references(_ anchor: String) -> Bool {
         switch self {
         case .reference(let name): name == anchor
-        case .object(let properties, _): properties.contains { $0.value.references(anchor) }
+        case .object(let properties, _), .cases(let properties, _): properties.contains { $0.value.references(anchor) }
+        case .tuple(let items): items.contains { $0.references(anchor) }
         case .array(let items), .set(let items), .dictionary(let items, _), .optional(let items), .annotated(let items, _): items.references(anchor)
         default: false
         }
@@ -209,7 +232,8 @@ extension JSONSchema: Hashable {
         case let (.string(l, lFormat, _), .string(r, rFormat, _)): l == r && lFormat == rFormat
         case let (.array(l), .array(r)), let (.set(l), .set(r)), let (.optional(l), .optional(r)): l == r
         case let (.dictionary(l, lKeys), .dictionary(r, rKeys)): l == r && lKeys == rKeys
-        case let (.object(l, _), .object(r, _)): l.hasSamePairs(as: r)
+        case let (.object(l, _), .object(r, _)), let (.cases(l, _), .cases(r, _)): l.hasSamePairs(as: r)
+        case let (.tuple(l), .tuple(r)): l == r
         case let (.reference(l), .reference(r)): l == r
         default: false
         }
@@ -252,6 +276,12 @@ extension JSONSchema: Hashable {
             hasher.combine(anchor)
         case .any:
             hasher.combine(11)
+        case .tuple(let items):
+            hasher.combine(12)
+            hasher.combine(items)
+        case .cases(let cases, _):
+            hasher.combine(13)
+            cases.hashPairsIgnoringOrder(into: &hasher)
         case .annotated(let schema, _):
             // `flattened` removes annotations, so this is never reached.
             hasher.combine(schema)

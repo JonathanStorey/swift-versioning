@@ -266,8 +266,8 @@ private struct Pair: Decodable {
         #expect(throws: DecodingError.self) { try JSONSchema(for: WithMood.self) }
     }
 
-    @Test func positionalArraysThrow() {
-        #expect(throws: DecodingError.self) { try JSONSchema(for: Pair.self) }
+    @Test func positionalArraysRecordATuple() throws {
+        #expect(try JSONSchema(for: Pair.self) == .tuple([.integer(), .integer()]))
     }
 }
 

@@ -57,6 +57,19 @@ extension JSONRepresentation {
             return merging(theirs, base: base == JSONRepresentation.null ? nil : base, under: wrapped, at: path, conflicts: &conflicts)
         case (.object(let properties, _)?, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { key in properties.first { $0.key == key }?.value }
+        case (.cases(let cases, _)?, .object, .object):
+            // The same case on both sides, since different cases conflicted above, so its payload merges.
+            return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { key in cases.first { $0.key == key }?.value }
+        case let (.tuple(items)?, .array(ours), .array(theirs)):
+            // Each position merges under its own schema when both sides and the base have the same length.
+            let original: [JSONRepresentation]? = if case .array(let elements)? = base { elements } else { nil }
+            guard ours.count == theirs.count, original.map({ $0.count == ours.count }) ?? true else { break }
+            return .array(ours.indices.map { index in
+                let schema: JSONSchema? = index < items.count ? items[index] : nil
+                var position = path
+                position.append(.index(index))
+                return ours[index].merging(theirs[index], base: original?[index], under: schema, at: position, conflicts: &conflicts)
+            })
         case (.dictionary(let values, _)?, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { _ in values }
         case (nil, .object, .object):

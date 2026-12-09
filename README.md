@@ -150,6 +150,8 @@ JSON's shape:
 | `Int8`, `UInt16`, … | `.integer(minimum: -128, maximum: 127)` | `"minimum"`, `"maximum"` |
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
+| `ClosedRange<Int>`, `CGPoint` | `.tuple([.integer(), .integer()])` | `"prefixItems"`, `"minItems"` |
+| `CaseIterable` enum without raw values | `.cases([(case, payload)])` | `"oneOf"` |
 | `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
 | `[Int: Value]` | `.dictionary(value, keys: .integer())` | `"propertyNames": {"type": "string", "pattern": "^[+-]?[0-9]+$"}` |
 
@@ -197,25 +199,43 @@ and `isCompatible` refuses a change from `String` keys to `Int` keys, though
 an enum with associated values, are written as an array of keys and values
 in turn, which has no schema, so `JSONSchema(for:)` throws.
 
-`JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
-values: `""`, `0` and `false`. A type those cannot build is built from its
-`JSONDefaultable.defaultValue` instead. That covers a raw-value enum whose
-empty raw value is not a case, which records its raw type (or conform it to
-`CaseIterable` to list its cases), a type that rejects empty values, and an
-enum with associated values, whose keys are only known at run time, so it
-records `.any`:
+An enum is a closed set of values, so its schema lists them, and an enum
+must conform to `CaseIterable` for `JSONSchema(for:)` to record it. A
+raw-value enum records its raw values as `cases`. An enum without raw
+values, which `JSONEncoder` writes as an object whose one key is its case,
+records `.cases`, written as JSON Schema `oneOf` with one alternative per
+case. Its `allCases` lists one value of each case, with any payloads:
 
 ```swift
-enum Shape: Codable, JSONDefaultable {
-    case circle(radius: Double)
-    case square(side: Double)
-    static var defaultValue: Shape { .circle(radius: 1) }
+enum Shape: Codable, CaseIterable {
+    case circle(radius: Double)   // {"circle": {"radius": 2}}
+    case point(Int, Int)          // {"point": {"_0": 1, "_1": 2}}
+    case none                     // {"none": {}}
+    static var allCases: [Shape] { [.circle(radius: 0), .point(0, 0), .none] }
 }
 
-try JSONSchema(for: Shape.self)   // .any
+try JSONSchema(for: Shape.self)
+// .cases([("circle", .object([("radius", .number())])),
+//         ("point", .object([("_0", .integer()), ("_1", .integer())])),
+//         ("none", .object([]))], title: "Shape")
 ```
 
-Without the conformance, such a type throws.
+`contains` requires exactly one known case key, as the synthesized
+`init(from:)` does. Adding a case keeps old data readable, and removing one
+does not. A case may hold the enum itself, as an `indirect` case does, which
+records a reference. An enum that does not list its cases throws, naming
+`CaseIterable` as the fix, even when it is `JSONDefaultable`, since its
+schema would otherwise accept values it does not decode.
+
+An array read by position, such as `ClosedRange`'s `[lower, upper]` or
+`CGPoint`'s `[x, y]`, records `.tuple`, written as `prefixItems` with
+`minItems`. Extra elements are ignored, as `JSONDecoder` ignores them.
+
+`JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
+values: `""`, `0` and `false`. A type those cannot build, such as one that
+rejects empty values, is built from its `JSONDefaultable.defaultValue`
+instead and records its raw type. A struct that reads its keys at run time
+records `.any` from its default. Without the conformance, such a type throws.
 
 A type that holds itself through an `Optional`, `Array`, `Set` or
 `Dictionary`, such as a tree node's children, records a reference to itself

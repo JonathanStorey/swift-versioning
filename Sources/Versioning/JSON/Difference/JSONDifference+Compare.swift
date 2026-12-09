@@ -47,6 +47,14 @@ private struct DifferenceRecorder {
         switch (old, new, schema) {
         case let (.object(old), .object(new), .object(properties, _)?):
             compareDeclared(old, new, properties, oldPath: oldPath, newPath: newPath)
+        case let (.object(old), .object(new), .cases(cases, _)?):
+            // A changed case removes the old case key and inserts the new one.
+            compareDeclared(old, new, cases.map { (key: $0.key, value: $0.value.optionalized) }, oldPath: oldPath, newPath: newPath)
+        case let (.array(old), .array(new), .tuple(items)?) where old.count == new.count:
+            // Positions are compared in place, each under its own schema.
+            for index in old.indices {
+                compare(old[index], new[index], oldPath: oldPath + [.index(index)], newPath: newPath + [.index(index)], schema: index < items.count ? items[index] : nil)
+            }
         case let (.object(old), .object(new), _):
             let values: JSONSchema? = if case .dictionary(let valueSchema, _)? = schema { valueSchema } else { nil }
             compareObjects(old, new, oldPath: oldPath, newPath: newPath, values: values)

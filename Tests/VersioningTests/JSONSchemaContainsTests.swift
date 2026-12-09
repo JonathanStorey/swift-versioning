@@ -158,6 +158,10 @@ private extension JSONSchema {
         case .string(let cases, _, _): return .string(cases?.randomElement(using: &generator) ?? "z")
         case .array(let items): return .array((0..<Int.random(in: 0...3, using: &generator)).map { _ in items.sample(using: &generator) })
         case .set(let items): return .array((0..<Int.random(in: 0...1, using: &generator)).map { _ in items.sample(using: &generator) })
+        case .tuple(let items): return .array(items.map { $0.sample(using: &generator) })
+        case .cases(let cases, _):
+            guard let chosen = cases.randomElement(using: &generator) else { return .object([]) }
+            return .object([(key: chosen.key, value: chosen.value.sample(using: &generator))])
         case .dictionary(let values, _): return .object((0..<Int.random(in: 0...2, using: &generator)).map { (key: "k\($0)", value: values.sample(using: &generator)) })
         case .optional(let wrapped): return Bool.random(using: &generator) ? .null : wrapped.sample(using: &generator)
         case .reference: return .null
