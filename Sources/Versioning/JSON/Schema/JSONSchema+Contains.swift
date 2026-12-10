@@ -1,8 +1,9 @@
 import Foundation
 
 extension JSONSchema {
-    /// Whether a type with this schema can decode `value`, following the same
-    /// `JSONDecoder` rules as ``isSuperset(of:)``:
+    /// Whether a type with this schema can decode `value` without losing
+    /// anything, following the same `JSONDecoder` rules as
+    /// ``isSuperset(of:)``:
     ///
     /// - `any` accepts every value.
     /// - An object ignores keys it does not declare.
@@ -14,6 +15,10 @@ extension JSONSchema {
     /// - A string with a `format` must parse as that type, with
     ///   `UUID(uuidString:)`, `URL(string:)` or `Data(base64Encoded:)`.
     /// - A `set` must not repeat an element, comparing numbers by value.
+    ///   `Set` itself decodes `[1, 1, 2]` as `[1, 2]`, silently dropping the
+    ///   repeat, so such a value is not contained, as JSON Schema's
+    ///   `uniqueItems` and ``isSuperset(of:)``'s refusal to read an `array`
+    ///   as a `set` both require.
     /// - A `tuple` needs at least one element for each of its schemas, and
     ///   ignores any more, as `JSONDecoder` does.
     /// - An enum's `cases` needs exactly one of its case keys, as a
@@ -24,7 +29,7 @@ extension JSONSchema {
     /// `Float` has no bounds in a schema, so `1e39` is reported as
     /// decodable by a `Float` property.
     ///
-    /// A schema is the set of values its type decodes, so this agrees with
+    /// A schema is the set of values its type decodes without loss, so this agrees with
     /// the set relations: when `a.isSubset(of: b)` and `a.contains(v)`, then
     /// `b.contains(v)`.
     ///
