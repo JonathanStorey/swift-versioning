@@ -285,6 +285,19 @@ import Testing
         #expect(try JSONRepresentation(byDouble).decode([Double: String].self) == byDouble)
     }
 
+    /// A fraction past `Double`'s 17 digits, whose `Double` is a whole number, which swift-foundation's `JSONDecoder`
+    /// reads as that whole number when asked for an `Int64`. Found by a `Decimal` price in swift-database.
+    @Test func aFractionPastDoublesDigitsIsNotTruncated() throws {
+        let text = #"{"fraction":2.0000000000000000001,"large":12345678901234567.88,"whole":2,"max":9223372036854775807,"umax":18446744073709551615}"#
+        let value = try JSONDecoder().decode(JSONRepresentation.self, from: Data(text.utf8))
+        #expect(value["whole"] == .number("2"))
+        #expect(value["max"] == .number("9223372036854775807"))
+        #expect(value["umax"] == .number("18446744073709551615"))
+        guard #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *) else { return }
+        #expect(value["fraction"] == .number("2.0000000000000000001"))
+        #expect(value["large"] == .number("12345678901234567.88"))
+    }
+
     @Test func longNumbersKeepEveryDigit() throws {
         let text = #"{"big":123456789012345678901234,"half":0.5,"huge":1.7976931348623157e308,"pi":3.1415926535897932384626433832795028841,"tiny":5e-324}"#
         let value = try JSONDecoder().decode(JSONRepresentation.self, from: Data(text.utf8))

@@ -203,7 +203,7 @@ private extension JSONMerge {
         }
 
         switch (schema?.unwrapped, merged) {
-        case (.object(let properties, _)?, .object(let pairs)):
+        case (.object(let properties, _)?, .object(let pairs)), (.cases(let properties, _)?, .object(let pairs)):
             var result: JSONRepresentation.Object = []
             for pair in pairs {
                 let schema = properties.first { $0.key == pair.key }?.value
@@ -211,7 +211,14 @@ private extension JSONMerge {
                 result.append((key: pair.key, value: value))
             }
             return .object(result)
-        case (.dictionary(let values)?, .object(let pairs)):
+        case (.tuple(let items)?, .array(let elements)):
+            let (mine, yours, originals) = (ours.elements ?? [], theirs.elements ?? [], base?.elements)
+            return .array(elements.enumerated().map { index, value in
+                guard index < items.count, index < mine.count, index < yours.count else { return value }
+                let original: JSONRepresentation? = originals.flatMap { index < $0.count ? $0[index] : nil }
+                return child(value, at: .index(index), spelled: .index(index), mine[index], yours[index], original, under: items[index], settled: &settled)
+            })
+        case (.dictionary(let values, _)?, .object(let pairs)):
             var result: JSONRepresentation.Object = []
             for pair in pairs {
                 let value = child(pair.value, at: .key(pair.key), spelled: "*", ours[pair.key], theirs[pair.key], base?[pair.key], under: values, settled: &settled)
@@ -294,8 +301,9 @@ extension JSONSchema {
         var current: JSONSchema? = self
         for segment in path {
             current = switch (current?.unwrapped, segment) {
-            case (.object(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
-            case (.dictionary(let value)?, .key): value
+            case (.object(let properties, _)?, .key(let key)), (.cases(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
+            case (.tuple(let items)?, .index(let index)): index < items.count ? items[index] : nil
+            case (.dictionary(let value, _)?, .key): value
             case (.array(let element)?, .index), (.set(let element)?, .index): element
             default: nil
             }
@@ -310,10 +318,14 @@ extension JSONSchema {
         var spelled: JSONRepresentation.Path = []
         for segment in path {
             switch (current?.unwrapped, segment) {
-            case (.object(let properties, _)?, .key(let key)):
+            case (.object(let properties, _)?, .key(let key)), (.cases(let properties, _)?, .key(let key)):
                 spelled.append(segment)
                 current = properties.first { $0.key == key }?.value
-            case (.dictionary(let value)?, .key):
+            case (.tuple(let items)?, .index(let index)):
+                // Each position has its own schema, so it keeps its index.
+                spelled.append(segment)
+                current = index < items.count ? items[index] : nil
+            case (.dictionary(let value, _)?, .key):
                 spelled.append("*")
                 current = value
             case (.array(let element)?, .index), (.set(let element)?, .index):

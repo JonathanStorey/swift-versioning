@@ -31,9 +31,9 @@ extension JSONRepresentation: Codable {
                 self = .null
             } else if let value = try? container.decode(Bool.self) {
                 self = .bool(value)
-            } else if let value = try? container.decode(Int64.self) {
+            } else if let value = try? container.decode(Int64.self), Self.isWhole(value, in: container) {
                 self = .number(String(value))
-            } else if let value = try? container.decode(UInt64.self) {
+            } else if let value = try? container.decode(UInt64.self), Self.isWhole(value, in: container) {
                 self = .number(String(value))
             } else if let value = try? container.decode(Double.self) {
                 self = Self.exactNumber(rounding: value, in: container) ?? value.jsonRepresentation
@@ -89,6 +89,15 @@ private extension JSONRepresentation {
     /// Only a `JSONDecoder` that reads a `Decimal` from the number's own text keeps it exact: swift-foundation's,
     /// on Linux and on Apple platforms from macOS 15. An older one converts through `Double`, which would invent
     /// digits, so those keep `double`.
+    /// Whether the number `container` holds is `integer` itself. swift-foundation's `JSONDecoder` reads a fraction
+    /// past `Double`'s 17 digits whose `Double` is whole, such as `2.0000000000000000001`, as that whole number when
+    /// asked for an integer, so the `Decimal` read from the same text settles it. A decoder without exact `Decimal`s
+    /// reads it as `Double` anyway, so it takes the integer.
+    static func isWhole(_ integer: some BinaryInteger, in container: any SingleValueDecodingContainer) -> Bool {
+        guard #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *), let decimal = try? container.decode(Decimal.self) else { return true }
+        return decimal == Decimal(string: String(integer))
+    }
+
     static func exactNumber(rounding double: Double, in container: any SingleValueDecodingContainer) -> JSONRepresentation? {
         guard #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *),
               let decimal = try? container.decode(Decimal.self), decimal.isFinite,

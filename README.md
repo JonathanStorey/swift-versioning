@@ -150,7 +150,10 @@ JSON's shape:
 | `Int8`, `UInt16`, … | `.integer(minimum: -128, maximum: 127)` | `"minimum"`, `"maximum"` |
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
+| `ClosedRange<Int>`, `CGPoint` | `.tuple([.integer(), .integer()])` | `"prefixItems"`, `"minItems"` |
+| `CaseIterable` enum without raw values | `.cases([(case, payload)])` | `"oneOf"` |
 | `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
+| `[Int: Value]` | `.dictionary(value, keys: .integer())` | `"propertyNames": {"type": "string", "pattern": "^[+-]?[0-9]+$"}` |
 
 A struct, class or raw-value enum also records its Swift name as a `title`,
 such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
@@ -184,6 +187,55 @@ write `"x-cloudkit": ["queryable", "sortable"]`, and a repeated flag or text
 is kept once. Two different texts for `description` or `$comment`, or
 `readOnly` with `writeOnly`, throw. Like
 `title`, annotations never change equality, compatibility, merging or `id`.
+
+A dictionary keyed by any `CodingKeyRepresentable` type also records as
+`.dictionary`, since `JSONEncoder` writes it as an object, and its `keys`
+schema says which key text decodes. A `String` key accepts any text and an
+`Int` key a whole number. A raw-value enum key records its raw type, with
+its raw values as `cases` when it is `CaseIterable`, written as
+`propertyNames`. So `contains` refuses `{"abc": "x"}` for `[Int: String]`,
+and `isCompatible` refuses a change from `String` keys to `Int` keys, though
+`String` keys can read what `Int` keys wrote. Other keys, such as `UUID` or
+an enum with associated values, are written as an array of keys and values
+in turn, which has no schema, so `JSONSchema(for:)` throws.
+
+An enum is a closed set of values, so its schema lists them, and an enum
+must conform to `CaseIterable` for `JSONSchema(for:)` to record it. A
+raw-value enum records its raw values as `cases`. An enum without raw
+values, which `JSONEncoder` writes as an object whose one key is its case,
+records `.cases`, written as JSON Schema `oneOf` with one alternative per
+case. Its `allCases` lists one value of each case, with any payloads:
+
+```swift
+enum Shape: Codable, CaseIterable {
+    case circle(radius: Double)   // {"circle": {"radius": 2}}
+    case point(Int, Int)          // {"point": {"_0": 1, "_1": 2}}
+    case none                     // {"none": {}}
+    static var allCases: [Shape] { [.circle(radius: 0), .point(0, 0), .none] }
+}
+
+try JSONSchema(for: Shape.self)
+// .cases([("circle", .object([("radius", .number())])),
+//         ("point", .object([("_0", .integer()), ("_1", .integer())])),
+//         ("none", .object([]))], title: "Shape")
+```
+
+`contains` requires exactly one known case key, as the synthesized
+`init(from:)` does. Adding a case keeps old data readable, and removing one
+does not. A case may hold the enum itself, as an `indirect` case does, which
+records a reference. An enum that does not list its cases throws, naming
+`CaseIterable` as the fix, even when it is `JSONDefaultable`, since its
+schema would otherwise accept values it does not decode.
+
+An array read by position, such as `ClosedRange`'s `[lower, upper]` or
+`CGPoint`'s `[x, y]`, records `.tuple`, written as `prefixItems` with
+`minItems`. Extra elements are ignored, as `JSONDecoder` ignores them.
+
+`JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
+values: `""`, `0` and `false`. A type those cannot build, such as one that
+rejects empty values, is built from its `JSONDefaultable.defaultValue`
+instead and records its raw type. A struct that reads its keys at run time
+records `.any` from its default. Without the conformance, such a type throws.
 
 A type that holds itself through an `Optional`, `Array`, `Set` or
 `Dictionary`, such as a tree node's children, records a reference to itself
@@ -311,6 +363,45 @@ value to its partner, and `jsonPath` appears when a key such as `"0"` would
 otherwise read as an index. Patch readers ignore both. Decoding reads these
 patches back, and throws on `replace`, `move`, `copy` or a `remove` without
 its `test`, since a difference must know every value it removes.
+
+## DiffableByElement
+
+`DiffableByElement` is the shape `Array` already has: `difference(from:by:)`
+measures a change one element at a time as a `CollectionDifference`, and
+`applying(_:)` replays it. Code written against the protocol can edit a copy,
+measure the change and apply it elsewhere, such as to a store that records
+each insertion and removal. `inverse()` gives the undo.
+
+```swift
+struct Tag: Identifiable { var id: Int }
+
+let tags: [Tag] = [Tag(id: 1), Tag(id: 2), Tag(id: 3)]
+var edited = tags
+edited.removeFirst()
+edited.append(Tag(id: 1))
+
+let difference = edited.difference(from: tags) { $0.id == $1.id }
+tags.applying(difference)                // ids 2, 3, 1
+edited.applying(difference.inverse())    // ids 1, 2, 3
+```
+
+`Array` conforms with no code of its own, since the standard library already
+gives any bidirectional, range-replaceable collection both methods, so any
+such collection can conform with an empty extension. Elements that are
+`Equatable` also get `difference(from:)` with no closure.
+
+`Optional` conforms as zero or one element. Its offsets carry no meaning, so
+applying ignores them: a removal makes it `nil` and an insertion sets the
+wrapped value, a replacement is a removal and an insertion, and its
+`applying(_:)` never returns `nil`. Any value without an order can conform the
+same way:
+
+```swift
+let old: Folder? = inbox
+let new: Folder? = archive
+let difference = new.difference(from: old) { $0.id == $1.id }   // remove inbox, insert archive
+old.applying(difference)                                         // archive
+```
 
 ## Merging
 

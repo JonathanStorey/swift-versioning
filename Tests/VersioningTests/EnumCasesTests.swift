@@ -27,7 +27,7 @@ private enum Signed: Int16, Codable, CaseIterable {
     case negative = -1, zero = 0, positive = 1
 }
 
-/// Not CaseIterable, and `""` is a valid case, so values stay unrestricted.
+/// Not CaseIterable, though `""` is a valid case, so its schema cannot list its cases.
 private enum Open: String, Codable {
     case none = "", some
 }
@@ -48,8 +48,15 @@ private struct Shirt: Codable {
         #expect(try JSONSchema(for: Signed.self) == .integer(cases: [-1, 0, 1]))
     }
 
-    @Test func nonCaseIterableEnumsStayUnrestricted() throws {
-        #expect(try JSONSchema(for: Open.self) == .string())
+    @Test func nonCaseIterableEnumsThrowNamingTheFix() {
+        do {
+            _ = try JSONSchema(for: Open.self)
+            Issue.record("Expected an error")
+        } catch DecodingError.dataCorrupted(let context) {
+            #expect(context.debugDescription.contains("CaseIterable"))
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
     }
 
     @Test func casesFollowEnumsIntoArraysAndOptionals() throws {

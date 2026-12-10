@@ -233,9 +233,10 @@ private struct Trunk: Codable {
         #expect(try JSONSchema(for: [Coordinates?].self) == .array(.optional(.object([(key: "lat", value: .number()), (key: "lon", value: .number())]))))
     }
 
-    @Test func rawValueEnumsWhosePlaceholderIsACase() throws {
-        #expect(try JSONSchema(for: Level.self) == .integer())
-        #expect(try JSONSchema(for: Tag.self) == .string())
+    @Test func rawValueEnumsWhosePlaceholderIsACaseStillListTheirCases() {
+        // A raw-value enum is a closed set, so without CaseIterable its schema would accept any raw value.
+        #expect(throws: DecodingError.self) { try JSONSchema(for: Level.self) }
+        #expect(throws: DecodingError.self) { try JSONSchema(for: Tag.self) }
     }
 
     @Test func sameKeyDecodedTwiceIsOneProperty() throws {
@@ -252,7 +253,7 @@ private struct Trunk: Codable {
             Issue.record("Expected an error")
         } catch DecodingError.dataCorrupted(let context) {
             #expect(context.debugDescription.contains("placeholder"))
-            #expect(context.debugDescription.contains("Other types that validate"))
+            #expect(context.debugDescription.contains("JSONDefaultable"))
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
