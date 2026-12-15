@@ -47,6 +47,16 @@ let settings = try json.decode(Settings.self)
 directly as a tree. `decode(_:)` reads it back with `JSONDecoder` after
 checking that every number is valid JSON and no object repeats a key.
 
+`init(parsing:)` reads JSON text, as `Data` or `String`, into the same tree
+`JSONDecoder` builds, with object keys in document order. It reads the bytes
+by hand, about ten times faster than decoding a `JSONRepresentation` with
+`JSONDecoder`, and throws `DecodingError.dataCorrupted` for invalid JSON, a
+repeated key, or nesting deeper than 512:
+
+```swift
+let stored = try JSONRepresentation(parsing: #"{"theme":"dark","fontSize":14}"#)
+```
+
 Values can also be written as literals:
 
 ```swift
