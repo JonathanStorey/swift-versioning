@@ -14,9 +14,11 @@ import Testing
             let value: JSONRepresentation = .random(depth: 4, using: &generator)
             let text: String = value.description
             let parsed: JSONRepresentation = try JSONRepresentation(parsing: text)
+            let expected: JSONRepresentation = try decoded(text)
+            let fromData: JSONRepresentation = try JSONRepresentation(parsing: Data(text.utf8))
             #expect(parsed == value)
-            #expect(parsed == (try decoded(text)))
-            #expect(try JSONRepresentation(parsing: Data(text.utf8)) == parsed)
+            #expect(parsed == expected)
+            #expect(fromData == parsed)
         }
     }
 
@@ -28,8 +30,12 @@ import Testing
             "18446744073709551615", "18446744073709551616", "786804000.123", "5e-324",
         ]
         for text in texts {
-            #expect(try JSONRepresentation(parsing: text) == (try decoded(text)), "\(text)")
-            #expect(try JSONRepresentation(parsing: "[\(text)]") == (try decoded("[\(text)]")), "[\(text)]")
+            let parsed: JSONRepresentation = try JSONRepresentation(parsing: text)
+            let expected: JSONRepresentation = try decoded(text)
+            let parsedArray: JSONRepresentation = try JSONRepresentation(parsing: "[\(text)]")
+            let expectedArray: JSONRepresentation = try decoded("[\(text)]")
+            #expect(parsed == expected, "\(text)")
+            #expect(parsedArray == expectedArray, "[\(text)]")
         }
         #expect(try JSONRepresentation(parsing: "1.0") == .number("1"))
         #expect(try JSONRepresentation(parsing: "1e2") == .number("100"))
@@ -52,8 +58,10 @@ import Testing
         }
         let data: Data = try JSONEncoder().encode(Sample())
         let parsed: JSONRepresentation = try JSONRepresentation(parsing: data)
-        #expect(parsed == (try JSONDecoder().decode(JSONRepresentation.self, from: data)))
-        #expect(parsed == (try JSONRepresentation(Sample())))
+        let decoded: JSONRepresentation = try JSONDecoder().decode(JSONRepresentation.self, from: data)
+        let built: JSONRepresentation = try JSONRepresentation(Sample())
+        #expect(parsed == decoded)
+        #expect(parsed == built)
     }
 
     @Test func escapesAndSurrogates() throws {
@@ -97,5 +105,13 @@ import Testing
         #expect(throws: Never.self) { try JSONRepresentation(parsing: allowed) }
         let deeper: String = String(repeating: "[", count: 513) + String(repeating: "]", count: 513)
         #expect(throws: DecodingError.self) { try JSONRepresentation(parsing: deeper) }
+        // Open containers wait on the heap, so a full-depth document parses on a test thread's small stack.
+        let mixed: String = String(repeating: #"{"a":["#, count: 256) + "1" + String(repeating: "]}", count: 256)
+        #expect(throws: Never.self) { try JSONRepresentation(parsing: mixed) }
+    }
+
+    @Test func nestedContainersCloseInOrder() throws {
+        let parsed: JSONRepresentation = try JSONRepresentation(parsing: #"[{"a":[1,{"b":[]}],"c":{}},[[2]],3]"#)
+        #expect(parsed == [["a": [1, ["b": []]], "c": [:]], [[2]], 3])
     }
 }

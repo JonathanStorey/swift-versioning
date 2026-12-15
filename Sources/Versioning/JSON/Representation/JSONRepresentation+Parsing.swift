@@ -34,84 +34,100 @@ extension JSONRepresentation {
 
 /// Reads one JSON document from `bytes`, moving `index` past what it read.
 ///
-/// Each value is told apart by its first byte. Nesting recurses once per level, at most 512 levels, with small frames.
+/// Each value is told apart by its first byte. Open arrays and objects wait on the heap rather than on the call stack,
+/// so a document nested 512 deep needs no more stack than a flat one, even on a secondary thread.
 private struct Parser {
     let bytes: UnsafeBufferPointer<UInt8>
     var index: Int = 0
-    var depth: Int = 0
 
     init(bytes: UnsafeBufferPointer<UInt8>) {
         self.bytes = bytes
     }
 
-    /// The one value `bytes` hold, with nothing but whitespace around it.
-    mutating func document() throws(DecodingError) -> JSONRepresentation {
-        skipWhitespace()
-        let value: JSONRepresentation = try self.value()
-        skipWhitespace()
-        guard index == bytes.count else { throw corrupted("Unexpected text after the JSON value") }
-        return value
-    }
-
-    private mutating func value() throws(DecodingError) -> JSONRepresentation {
-        guard index < bytes.count else { throw corrupted("Unexpected end of JSON") }
-        switch bytes[index] {
-        case UInt8(ascii: "{"): return try object()
-        case UInt8(ascii: "["): return try array()
-        case UInt8(ascii: "\""): return .string(try string())
-        case UInt8(ascii: "t"): return try literal("true", .bool(true))
-        case UInt8(ascii: "f"): return try literal("false", .bool(false))
-        case UInt8(ascii: "n"): return try literal("null", .null)
-        case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"): return try number()
-        default: throw corrupted("Unexpected character")
-        }
-    }
-
-    private mutating func object() throws(DecodingError) -> JSONRepresentation {
-        try enter()
-        index += 1
-        var pairs: JSONRepresentation.Object = []
-        var keys: Set<String> = []
-        skipWhitespace()
-        if next(is: "}") {
-            depth -= 1
-            return .object(pairs)
-        }
-        while true {
-            skipWhitespace()
-            guard index < bytes.count, bytes[index] == UInt8(ascii: "\"") else { throw corrupted("Expected a key") }
-            let key: String = try string()
-            guard keys.insert(key).inserted else { throw corrupted("The key \"\(key)\" appears twice") }
-            skipWhitespace()
-            guard next(is: ":") else { throw corrupted("Expected ':'") }
-            skipWhitespace()
-            pairs.append((key: key, value: try value()))
-            skipWhitespace()
-            if next(is: ",") { continue }
-            guard next(is: "}") else { throw corrupted("Expected ',' or '}'") }
-            depth -= 1
-            return .object(pairs)
-        }
-    }
-
-    private mutating func array() throws(DecodingError) -> JSONRepresentation {
-        try enter()
-        index += 1
+    /// An array or object whose closing bracket is still ahead, with what it holds so far. An object also holds the
+    /// key its next value goes under, and every key it has, so a repeated key throws.
+    private struct Open {
+        let isArray: Bool
         var elements: [JSONRepresentation] = []
-        skipWhitespace()
-        if next(is: "]") {
-            depth -= 1
-            return .array(elements)
-        }
+        var pairs: JSONRepresentation.Object = []
+        var key: String = ""
+        var keys: Set<String> = []
+    }
+
+    /// The one value `bytes` hold, with nothing but whitespace around it.
+    ///
+    /// The innermost open container is `open`, changed in place, and the ones around it wait in `parents`. `depth`
+    /// counts them all, so `open` means nothing at depth 0.
+    mutating func document() throws(DecodingError) -> JSONRepresentation {
+        var open: Open = Open(isArray: true)
+        var parents: [Open] = []
+        var depth: Int = 0
         while true {
+            // Read a value. An opening bracket only starts one, unless it closes at once.
             skipWhitespace()
-            elements.append(try value())
-            skipWhitespace()
-            if next(is: ",") { continue }
-            guard next(is: "]") else { throw corrupted("Expected ',' or ']'") }
-            depth -= 1
-            return .array(elements)
+            guard index < bytes.count else { throw corrupted("Unexpected end of JSON") }
+            var value: JSONRepresentation
+            switch bytes[index] {
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                guard depth < 512 else { throw corrupted("Too many nested arrays or objects") }
+                let isArray: Bool = bytes[index] == UInt8(ascii: "[")
+                index += 1
+                skipWhitespace()
+                if next(is: isArray ? "]" : "}") {
+                    value = isArray ? .array([]) : .object([])
+                } else {
+                    if depth > 0 { parents.append(open) }
+                    open = Open(isArray: isArray)
+                    if !isArray {
+                        open.key = try key()
+                        open.keys.insert(open.key)
+                    }
+                    depth += 1
+                    continue
+                }
+            case UInt8(ascii: "\""): value = .string(try string())
+            case UInt8(ascii: "t"): value = try literal("true", .bool(true))
+            case UInt8(ascii: "f"): value = try literal("false", .bool(false))
+            case UInt8(ascii: "n"): value = try literal("null", .null)
+            case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"): value = try number()
+            default: throw corrupted("Unexpected character")
+            }
+            // Hand the value to the innermost open container, closing each one that ends with it.
+            closing: while true {
+                skipWhitespace()
+                guard depth > 0 else {
+                    guard index == bytes.count else { throw corrupted("Unexpected text after the JSON value") }
+                    return value
+                }
+                if open.isArray {
+                    open.elements.append(value)
+                    if next(is: ",") { break closing }
+                    guard next(is: "]") else { throw corrupted("Expected ',' or ']'") }
+                    value = .array(open.elements)
+                } else {
+                    open.pairs.append((key: open.key, value: value))
+                    if next(is: ",") {
+                        skipWhitespace()
+                        open.key = try key()
+                        guard open.keys.insert(open.key).inserted else { throw corrupted("The key \"\(open.key)\" appears twice") }
+                        break closing
+                    }
+                    guard next(is: "}") else { throw corrupted("Expected ',' or '}'") }
+                    value = .object(open.pairs)
+                }
+                depth -= 1
+                if depth > 0 { open = parents.removeLast() }
+            }
         }
+    }
+
+    /// An object's key and the colon after it.
+    private mutating func key() throws(DecodingError) -> String {
+        guard index < bytes.count, bytes[index] == UInt8(ascii: "\"") else { throw corrupted("Expected a key") }
+        let key: String = try string()
+        skipWhitespace()
+        guard next(is: ":") else { throw corrupted("Expected ':'") }
+        return key
     }
 
     /// The string starting at the quote at `index`. Text without escapes is checked as UTF-8 and taken whole.
@@ -236,12 +252,6 @@ private struct Parser {
         else { throw corrupted("Unexpected character") }
         index += count
         return value
-    }
-
-    /// Counts a level of nesting, as `JSONDecoder` allows at most 512.
-    private mutating func enter() throws(DecodingError) {
-        depth += 1
-        guard depth <= 512 else { throw corrupted("Too many nested arrays or objects") }
     }
 
     /// Moves past `byte` and returns `true` when it is next.
