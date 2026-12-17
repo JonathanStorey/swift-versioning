@@ -161,9 +161,9 @@ JSON's shape:
 | `UInt`, `UInt64` | `.integer(minimum: 0)` | `"minimum": 0` |
 | `Set<Element>` | `.set(element)` | `"uniqueItems": true` |
 | `ClosedRange<Int>`, `CGPoint` | `.tuple([.integer(), .integer()])` | `"prefixItems"`, `"minItems"` |
-| `CaseIterable` enum without raw values | `.cases([(case, payload)])` | `"oneOf"` |
 | `[String: Value]` | `.dictionary(value)` | `"additionalProperties": <value>` |
 | `[Int: Value]` | `.dictionary(value, keys: .integer())` | `"propertyNames": {"type": "string", "pattern": "^[+-]?[0-9]+$"}` |
+| `[UUID: Value]` | `.keyValuePairs(value, keys: .string(format: .uuid))` | `"prefixItems"`, `"items"` |
 
 A struct, class or raw-value enum also records its Swift name as a `title`,
 such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
@@ -206,40 +206,26 @@ its raw values as `cases` when it is `CaseIterable`, written as
 `propertyNames`. So `contains` refuses `{"abc": "x"}` for `[Int: String]`,
 and `isCompatible` refuses a change from `String` keys to `Int` keys, though
 `String` keys can read what `Int` keys wrote. Other keys, such as `UUID` or
-an enum with associated values, are written as an array of keys and values
-in turn, which has no schema, so `JSONSchema(for:)` throws.
+a raw-value enum that is not `CodingKeyRepresentable`, are written as a
+flat array of keys and values in turn, `[key, value, key, value]`, and
+record `.keyValuePairs`, written as `prefixItems` of the key and value with
+`items` allowing either. A merge matches its entries by key, as it does a
+dictionary's.
 
-An enum is a closed set of values, so its schema lists them, and an enum
-must conform to `CaseIterable` for `JSONSchema(for:)` to record it. A
-raw-value enum records its raw values as `cases`. An enum without raw
-values, which `JSONEncoder` writes as an object whose one key is its case,
-records `.cases`, written as JSON Schema `oneOf` with one alternative per
-case. Its `allCases` lists one value of each case, with any payloads:
-
-```swift
-enum Shape: Codable, CaseIterable {
-    case circle(radius: Double)   // {"circle": {"radius": 2}}
-    case point(Int, Int)          // {"point": {"_0": 1, "_1": 2}}
-    case none                     // {"none": {}}
-    static var allCases: [Shape] { [.circle(radius: 0), .point(0, 0), .none] }
-}
-
-try JSONSchema(for: Shape.self)
-// .cases([("circle", .object([("radius", .number())])),
-//         ("point", .object([("_0", .integer()), ("_1", .integer())])),
-//         ("none", .object([]))], title: "Shape")
-```
-
-`contains` requires exactly one known case key, as the synthesized
-`init(from:)` does. Adding a case keeps old data readable, and removing one
-does not. A case may hold the enum itself, as an `indirect` case does, which
-records a reference. An enum that does not list its cases throws, naming
-`CaseIterable` as the fix, even when it is `JSONDefaultable`, since its
-schema would otherwise accept values it does not decode.
+An enum is a closed set of values, so its schema lists them. Only a
+raw-value enum that conforms to `CaseIterable` can be recorded, and it
+records its raw values as `cases`. An enum that does not list its cases
+throws, naming `CaseIterable` as the fix, even when it is `JSONDefaultable`,
+since its schema would otherwise accept values it does not decode. An enum
+with associated values, which `JSONEncoder` writes as an object whose one
+key is its case, throws too: model it as a struct with a raw-value `kind`
+and optional payloads.
 
 An array read by position, such as `ClosedRange`'s `[lower, upper]` or
 `CGPoint`'s `[x, y]`, records `.tuple`, written as `prefixItems` with
-`minItems`. Extra elements are ignored, as `JSONDecoder` ignores them.
+`minItems`. Extra elements are ignored, as `JSONDecoder` ignores them. A
+merge treats a tuple as one value, so two sides' positions never mix into a
+range neither wrote.
 
 `JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
 values: `""`, `0` and `false`. A type those cannot build, such as one that

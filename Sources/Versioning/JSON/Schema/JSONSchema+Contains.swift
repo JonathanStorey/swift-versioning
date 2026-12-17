@@ -16,10 +16,9 @@ extension JSONSchema {
     /// - A `set` must not repeat an element, comparing numbers by value.
     /// - A `tuple` needs at least one element for each of its schemas, and
     ///   ignores any more, as `JSONDecoder` does.
-    /// - An enum's `cases` needs exactly one of its case keys, as a
-    ///   synthesized `init(from:)` requires, holding that case's payload.
     /// - A dictionary's every key must match its key schema. An integer key
-    ///   must read as an `Int`, as `JSONDecoder` requires.
+    ///   must read as an `Int`, as `JSONDecoder` requires. Key-value pairs
+    ///   need an even count, keys and values in turn.
     ///
     /// `Float` has no bounds in a schema, so `1e39` is reported as
     /// decodable by a `Float` property.
@@ -72,10 +71,11 @@ private extension JSONSchema {
             return elements.allSatisfy { items.contains($0, in: scope) }
         case let (.tuple(items), .array(elements)):
             return elements.count >= items.count && zip(items, elements).allSatisfy { $0.contains($1, in: scope) }
-        case let (.cases(cases, _), .object(pairs)):
-            let written = pairs.filter { pair in cases.contains { $0.key == pair.key } }
-            guard written.count == 1, let payload = cases.first(where: { $0.key == written[0].key })?.value else { return false }
-            return payload.contains(written[0].value, in: scope)
+        case let (.keyValuePairs(values, keys), .array(elements)):
+            // `Dictionary` reads two elements at a time, and throws when a key has no value after it.
+            return elements.count.isMultiple(of: 2) && elements.indices.allSatisfy { index in
+                (index.isMultiple(of: 2) ? keys : values).contains(elements[index], in: scope)
+            }
         case let (.set(items), .array(elements)):
             return elements.allSatisfy { items.contains($0, in: scope) } && elements.indices.allSatisfy { index in
                 elements[..<index].allSatisfy { !$0.isEquivalent(to: elements[index]) }

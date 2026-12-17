@@ -37,9 +37,22 @@ extension JSONRepresentation {
             // Only the positions the type reads count.
             return lhs.count >= items.count && rhs.count >= items.count
                 && items.indices.allSatisfy { lhs[$0].isEquivalent(to: rhs[$0], under: items[$0]) }
-        case let (.cases(cases, _)?, .object, .object):
-            // Each case key is optional, so a case on one side only differs from a missing one.
-            return isEquivalent(to: other, under: .object(cases.map { (key: $0.key, value: $0.value.optionalized) }))
+        case let (.keyValuePairs(values, keys)?, .array(lhs), .array(rhs)):
+            // The same entries, in any order: each key on one side has an equivalent key on the other, with an
+            // equivalent value. A repeated key is read as its last value, as `Dictionary` reads it.
+            guard lhs.count.isMultiple(of: 2), rhs.count.isMultiple(of: 2) else { return isEquivalent(to: other) }
+            func entries(_ elements: [JSONRepresentation]) -> [(key: JSONRepresentation, value: JSONRepresentation)] {
+                var entries: [(key: JSONRepresentation, value: JSONRepresentation)] = []
+                for index in stride(from: 0, to: elements.count, by: 2) {
+                    entries.removeAll { $0.key.isEquivalent(to: elements[index], under: keys) }
+                    entries.append((key: elements[index], value: elements[index + 1]))
+                }
+                return entries
+            }
+            let (mine, yours) = (entries(lhs), entries(rhs))
+            return mine.count == yours.count && mine.allSatisfy { entry in
+                yours.first { $0.key.isEquivalent(to: entry.key, under: keys) }.map { $0.value.isEquivalent(to: entry.value, under: values) } ?? false
+            }
         case let (.dictionary(values, _)?, .object(lhs), .object(rhs)):
             return lhs.count == rhs.count && lhs.allSatisfy { pair in
                 rhs.first { $0.key == pair.key }.map { $0.value.isEquivalent(to: pair.value, under: values) } ?? false

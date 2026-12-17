@@ -203,7 +203,7 @@ private extension JSONMerge {
         }
 
         switch (schema?.unwrapped, merged) {
-        case (.object(let properties, _)?, .object(let pairs)), (.cases(let properties, _)?, .object(let pairs)):
+        case (.object(let properties, _)?, .object(let pairs)):
             var result: JSONRepresentation.Object = []
             for pair in pairs {
                 let schema = properties.first { $0.key == pair.key }?.value
@@ -301,8 +301,9 @@ extension JSONSchema {
         var current: JSONSchema? = self
         for segment in path {
             current = switch (current?.unwrapped, segment) {
-            case (.object(let properties, _)?, .key(let key)), (.cases(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
+            case (.object(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
             case (.tuple(let items)?, .index(let index)): index < items.count ? items[index] : nil
+            case let (.keyValuePairs(values, keys)?, .index(index)): index.isMultiple(of: 2) ? keys : values
             case (.dictionary(let value, _)?, .key): value
             case (.array(let element)?, .index), (.set(let element)?, .index): element
             default: nil
@@ -318,7 +319,7 @@ extension JSONSchema {
         var spelled: JSONRepresentation.Path = []
         for segment in path {
             switch (current?.unwrapped, segment) {
-            case (.object(let properties, _)?, .key(let key)), (.cases(let properties, _)?, .key(let key)):
+            case (.object(let properties, _)?, .key(let key)):
                 spelled.append(segment)
                 current = properties.first { $0.key == key }?.value
             case (.tuple(let items)?, .index(let index)):
@@ -328,6 +329,11 @@ extension JSONSchema {
             case (.dictionary(let value, _)?, .key):
                 spelled.append("*")
                 current = value
+            case let (.keyValuePairs(values, keys)?, .index(index)):
+                // Every key is spelled as the first, and every value as the second.
+                let isKey: Bool = index.isMultiple(of: 2)
+                spelled.append(.index(isKey ? 0 : 1))
+                current = isKey ? keys : values
             case (.array(let element)?, .index), (.set(let element)?, .index):
                 spelled.append(.index(0))
                 current = element

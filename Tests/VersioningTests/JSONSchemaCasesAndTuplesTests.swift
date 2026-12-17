@@ -4,6 +4,7 @@ import Testing
 
 // MARK: - Fixtures
 
+/// An enum with associated values, listing its cases, which is still not recorded.
 private enum Shape: Codable, Hashable, CaseIterable {
     case circle(radius: Double)
     case point(Int, Int)
@@ -11,37 +12,9 @@ private enum Shape: Codable, Hashable, CaseIterable {
     static var allCases: [Shape] { [.circle(radius: 0), .point(0, 0), .none] }
 }
 
-/// A later version that adds a case.
-private enum GrownShape: Codable, Hashable, CaseIterable {
-    case circle(radius: Double)
-    case point(Int, Int)
-    case none
-    case square(side: Double)
-    static var allCases: [GrownShape] { [.circle(radius: 0), .point(0, 0), .none, .square(side: 0)] }
-}
-
-/// An enum without payloads, which `JSONEncoder` still writes as `{"up": {}}`.
-private enum Direction: Codable, CaseIterable {
-    case up, down
-}
-
-/// Cases renamed with `CodingKeys`.
-private enum Renamed: Codable, CaseIterable {
-    case first(value: Int)
-    case second
-    static var allCases: [Renamed] { [.first(value: 0), .second] }
-
-    private enum CodingKeys: String, CodingKey {
-        case first = "one"
-        case second = "two"
-    }
-}
-
-/// A case holding the enum itself.
-private indirect enum Expression: Codable, CaseIterable {
-    case number(Int)
-    case sum(Expression, Expression)
-    static var allCases: [Expression] { [.number(0), .sum(.number(0), .number(0))] }
+/// A raw-value enum that `Dictionary` cannot use as an object key, since it is not `CodingKeyRepresentable`.
+private enum Role: String, Codable, CaseIterable {
+    case owner, viewer
 }
 
 /// Read by position, with a different type at each.
@@ -67,9 +40,9 @@ private struct Labeled: Codable, Equatable {
 }
 
 private struct Canvas: Codable {
-    var shapes: [Shape]
     var range: ClosedRange<Int>
     var marks: [Labeled]
+    var owners: [UUID: String]
 }
 
 /// Whether `schema.contains` agrees with `JSONDecoder` on each JSON text.
@@ -82,79 +55,12 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
     }
 }
 
-// MARK: - Cases
+// MARK: - Enums with associated values
 
-@Suite struct JSONSchemaCasesTests {
-    private let shape: JSONSchema = .cases([
-        (key: "circle", value: .object([(key: "radius", value: .number())])),
-        (key: "point", value: .object([(key: "_0", value: .integer()), (key: "_1", value: .integer())])),
-        (key: "none", value: .object([])),
-    ], title: "Shape")
-
-    @Test func recordsEachCaseAndItsPayload() throws {
-        #expect(try JSONSchema(for: Shape.self) == shape)
-        #expect(try JSONSchema(for: Direction.self) == .cases([(key: "up", value: .object([])), (key: "down", value: .object([]))]))
-        #expect(try JSONSchema(for: Renamed.self) == .cases([(key: "one", value: .object([(key: "value", value: .integer())])), (key: "two", value: .object([]))]))
-    }
-
-    @Test func aCaseHoldingTheEnumRecordsAReference() throws {
-        let expression = try JSONSchema(for: Expression.self)
-        #expect(expression == .cases([
-            (key: "number", value: .object([(key: "_0", value: .integer())])),
-            (key: "sum", value: .object([(key: "_0", value: .reference("Expression")), (key: "_1", value: .reference("Expression"))])),
-        ]))
-        #expect(expression.contains(["sum": ["_0": ["number": ["_0": 1]], "_1": ["number": ["_0": 2]]]]))
-        #expect(!expression.contains(["sum": ["_0": ["number": ["_0": 1]], "_1": ["number": ["_0": "2"]]]]))
-        #expect(expression.json["$anchor"] == "Expression")
-    }
-
-    @Test func containsAgreesWithJSONDecoder() throws {
-        try agrees(Shape.self, on: [
-            #"{"circle":{"radius":2}}"#, #"{"point":{"_0":1,"_1":2}}"#, #"{"none":{}}"#,
-            #"{"circle":{"radius":"x"}}"#, #"{"point":{"_0":1}}"#, #"{}"#, #"{"triangle":{}}"#, #""circle""#,
-            #"{"circle":{"radius":1},"none":{}}"#, #"{"circle":{"radius":1},"extra":1}"#, #"{"none":null}"#,
-        ])
-        try agrees(Renamed.self, on: [#"{"one":{"value":1}}"#, #"{"first":{"value":1}}"#, #"{"two":{}}"#])
-    }
-
-    @Test func addingACaseKeepsOldDataReadable() throws {
-        let old = try JSONSchema(for: Shape.self), new = try JSONSchema(for: GrownShape.self)
-        #expect(new.isSuperset(of: old))
-        #expect(!old.isSuperset(of: new), "An old reader cannot read a square.")
-        #expect(!old.isCompatible(with: new))
-        #expect(!JSONSchema.cases([(key: "circle", value: .object([(key: "radius", value: .integer())]))]).isSuperset(of: old))
-        #expect(!old.isSuperset(of: .object([(key: "circle", value: .object([(key: "radius", value: .number())]))])))
-    }
-
-    @Test func writesOneAlternativePerCase() {
-        let schema: JSONSchema = .cases([(key: "b", value: .object([])), (key: "a", value: .object([(key: "x", value: .integer())]))], title: "E")
-        #expect(schema.description == #"{"title":"E","oneOf":[{"type":"object","properties":{"a":{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]},"b":false},"required":["a"]},{"type":"object","properties":{"a":false,"b":{"type":"object","properties":{}}},"required":["b"]}]}"#)
-    }
-
-    @Test func roundTripsThroughJSON() throws {
-        for schema in [shape, try JSONSchema(for: Expression.self), .optional(shape)] {
-            #expect(JSONSchema(document: schema.json) == schema)
-            #expect(try JSONDecoder().decode(JSONSchema.self, from: JSONEncoder().encode(schema)) == schema)
-        }
-    }
-
-    @Test func differentCasesConflictAndTheSameCaseMergesItsPayload() throws {
-        let schema = try JSONSchema(for: Shape.self)
-        var conflicts: [JSONRepresentation.Path] = []
-        let point: JSONRepresentation = ["point": ["_0": 1, "_1": 2]]
-        let merged = (["point": ["_0": 5, "_1": 2]] as JSONRepresentation)
-            .merging(["point": ["_0": 1, "_1": 7]], base: point, under: schema, at: [], conflicts: &conflicts)
-        #expect(conflicts.isEmpty)
-        #expect(merged.isEquivalent(to: ["point": ["_0": 5, "_1": 7]]))
-
-        _ = (["circle": ["radius": 1]] as JSONRepresentation).merging(["none": [:]], base: point, under: schema, at: [], conflicts: &conflicts)
-        #expect(conflicts == [[]])
-    }
-
-    @Test func aChangedCaseIsARemovalAndAnInsertion() throws {
-        let schema = try JSONSchema(for: Shape.self)
-        #expect(!(["none": [:]] as JSONRepresentation).isEquivalent(to: ["circle": ["radius": 1]], under: schema))
-        #expect((["none": [:], "extra": 1] as JSONRepresentation).isEquivalent(to: ["none": [:]], under: schema))
+@Suite struct JSONSchemaAssociatedValueTests {
+    @Test func throwEvenWhenTheyListTheirCases() {
+        #expect(throws: DecodingError.self) { try JSONSchema(for: Shape.self) }
+        #expect(throws: DecodingError.self) { try JSONSchema(for: [Shape].self) }
     }
 }
 
@@ -189,12 +95,98 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
         #expect(JSONSchema(document: schema.json) == schema)
     }
 
-    @Test func positionsMergeAndCompareInPlace() throws {
-        let schema: JSONSchema = .tuple([.number(), .string()])
+    @Test func aTupleMergesAsOneValue() throws {
+        // A range's bounds belong together: one side's lower bound with the other's upper bound is a range neither
+        // wrote, here one that does not even decode.
+        let schema = try JSONSchema(for: ClosedRange<Int>.self)
         var conflicts: [JSONRepresentation.Path] = []
-        let merged = ([2, "a"] as JSONRepresentation).merging([1, "b"], base: [1, "a"], under: schema, at: [], conflicts: &conflicts)
+        let merged = ([5, 10] as JSONRepresentation).merging([0, 3], base: [0, 10], under: schema, at: [], conflicts: &conflicts)
+        #expect(conflicts == [[]])
+        #expect(merged == [5, 10], "A conflict keeps ours.")
+        // Only one side changed it, so that side wins whole.
+        conflicts = []
+        #expect(([0, 10] as JSONRepresentation).merging([0, 3], base: [0, 10], under: schema, at: [], conflicts: &conflicts) == [0, 3])
         #expect(conflicts.isEmpty)
-        #expect(merged.isEquivalent(to: [2, "b"]))
+    }
+
+    @Test func positionsCompareInPlace() {
+        let schema: JSONSchema = .tuple([.number(), .string()])
         #expect(([1, "a", true] as JSONRepresentation).isEquivalent(to: [1.0, "a"], under: schema), "Only the positions the type reads count.")
+    }
+}
+
+// MARK: - Key-value pairs
+
+@Suite struct JSONSchemaKeyValuePairsTests {
+    private let ids: [String] = ["E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "0F5B6A52-8C1D-4E36-9C3B-5B1C2D7E8F90", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"]
+
+    @Test func recordsKeysThatAreNotCodingKeys() throws {
+        #expect(try JSONSchema(for: [UUID: Int].self) == .keyValuePairs(.integer(), keys: .string(format: .uuid)))
+        #expect(try JSONSchema(for: [Role: Bool].self) == .keyValuePairs(.boolean, keys: .string(cases: ["owner", "viewer"])))
+        #expect(try JSONSchema(for: [ClosedRange<Int>: String].self) == .keyValuePairs(.string(), keys: .tuple([.integer(), .integer()])))
+        #expect(try JSONSchema(for: [String: Int].self) == .dictionary(.integer()), "A String key is still an object key.")
+    }
+
+    @Test func containsAgreesWithJSONDecoder() throws {
+        try agrees([UUID: Int].self, on: [
+            #"[]"#, "[\"\(ids[0])\",1]", "[\"\(ids[0])\",1,\"\(ids[1])\",2]", "[\"\(ids[0])\",1,\"\(ids[0])\",2]",
+            "[\"\(ids[0])\"]", "[\"\(ids[0])\",\"x\"]", #"["nope",1]"#, #"{"a":1}"#, #"[1,1]"#,
+        ])
+        try agrees([Role: Bool].self, on: [#"["owner",true,"viewer",false]"#, #"["admin",true]"#, #"["owner"]"#])
+    }
+
+    @Test func roundTripsThroughJSON() throws {
+        for schema in [try JSONSchema(for: [UUID: Int].self), try JSONSchema(for: Canvas.self), .optional(.keyValuePairs(.null, keys: .string()))] {
+            #expect(JSONSchema(document: schema.json) == schema)
+            #expect(try JSONDecoder().decode(JSONSchema.self, from: JSONEncoder().encode(schema)) == schema)
+        }
+        #expect(JSONSchema.keyValuePairs(.integer(), keys: .string()).description == #"{"type":"array","prefixItems":[{"type":"string"},{"type":"integer"}],"items":{"anyOf":[{"type":"string"},{"type":"integer"}]}}"#)
+    }
+
+    @Test func aKeyChangesItsSchemaAndId() throws {
+        let uuidKeys = try JSONSchema(for: [UUID: Int].self), stringKeys = try JSONSchema(for: [String: Int].self)
+        #expect(uuidKeys != stringKeys)
+        #expect(uuidKeys.id != stringKeys.id)
+        #expect(!uuidKeys.isSuperset(of: stringKeys) && !stringKeys.isSuperset(of: uuidKeys))
+        #expect(JSONSchema.keyValuePairs(.number(), keys: .string()).isSuperset(of: .keyValuePairs(.integer(), keys: .string(format: .uuid))))
+        #expect(!JSONSchema.keyValuePairs(.integer(), keys: .string()).isSuperset(of: .keyValuePairs(.number(), keys: .string())))
+    }
+
+    @Test func entriesEquateInAnyOrder() throws {
+        let schema = try JSONSchema(for: [UUID: Int].self)
+        let lhs: JSONRepresentation = [.string(ids[0]), 1, .string(ids[1]), 2]
+        #expect(lhs.isEquivalent(to: [.string(ids[1]), 2, .string(ids[0]), 1], under: schema))
+        #expect(!lhs.isEquivalent(to: [.string(ids[1]), 2, .string(ids[0]), 3], under: schema))
+        // A repeated key is read as its last value, as `Dictionary` reads it.
+        #expect(lhs.isEquivalent(to: [.string(ids[0]), 9, .string(ids[1]), 2, .string(ids[0]), 1], under: schema))
+    }
+
+    @Test func mergesEntryByEntry() throws {
+        let schema = try JSONSchema(for: [UUID: Int].self)
+        let base: JSONRepresentation = [.string(ids[0]), 1, .string(ids[1]), 2]
+        // Ours changes the first value and theirs the second, in another order, and adds an entry.
+        let ours: JSONRepresentation = [.string(ids[0]), 10, .string(ids[1]), 2]
+        let theirs: JSONRepresentation = [.string(ids[1]), 20, .string(ids[0]), 1, .string(ids[2]), 3]
+        var conflicts: [JSONRepresentation.Path] = []
+        let merged = ours.merging(theirs, base: base, under: schema, at: [], conflicts: &conflicts)
+        #expect(conflicts.isEmpty)
+        #expect(merged == [.string(ids[0]), 10, .string(ids[1]), 20, .string(ids[2]), 3])
+        let decoded: [UUID: Int] = try merged.decode([UUID: Int].self)
+        #expect(decoded == [UUID(uuidString: ids[0])!: 10, UUID(uuidString: ids[1])!: 20, UUID(uuidString: ids[2])!: 3])
+
+        // Both change the same value: the conflict is at that value's index, and ours is kept.
+        let other: JSONRepresentation = [.string(ids[0]), 99, .string(ids[1]), 2]
+        let conflicted = ours.merging(other, base: base, under: schema, at: [], conflicts: &conflicts)
+        #expect(conflicts == [[.index(1)]])
+        #expect(conflicted == ours)
+    }
+
+    @Test func aRemovedEntryStaysRemoved() throws {
+        let schema = try JSONSchema(for: [UUID: Int].self)
+        let base: JSONRepresentation = [.string(ids[0]), 1, .string(ids[1]), 2]
+        var conflicts: [JSONRepresentation.Path] = []
+        let merged = ([.string(ids[1]), 2] as JSONRepresentation).merging([.string(ids[0]), 1, .string(ids[1]), 5], base: base, under: schema, at: [], conflicts: &conflicts)
+        #expect(conflicts.isEmpty)
+        #expect(merged == [.string(ids[1]), 5])
     }
 }
