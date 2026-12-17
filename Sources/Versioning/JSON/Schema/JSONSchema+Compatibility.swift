@@ -18,12 +18,10 @@
 ///   the decoder ignores the rest. An `array` accepts a `tuple` whose every
 ///   position it accepts, but a `tuple` never accepts an `array`, which may
 ///   be too short.
-/// - An enum's `cases` must know every case the other side can write, and
-///   accept each one's payload. Adding a case keeps old data readable, and
-///   removing one does not.
 /// - A dictionary's keys must be accepted as well as its values. A plain
 ///   `String` key accepts an `Int` key, whose text is a number, but an `Int`
-///   key does not accept a `String` key.
+///   key does not accept a `String` key. Key-value pairs compare the same
+///   way, keys and values each.
 ///
 /// `Int`, `Int64`, `UInt` and `UInt64` have no upper bound in a schema, so
 /// that their schemas are the same on every platform.
@@ -111,11 +109,8 @@ private extension JSONSchema {
             return items.count <= otherItems.count && zip(items, otherItems).allSatisfy { $0.isSuperset(of: $1, in: &references) }
         case let (.array(items), .tuple(otherItems)):
             return otherItems.allSatisfy { items.isSuperset(of: $0, in: &references) }
-        case let (.cases(cases, _), .cases(otherCases, _)):
-            return otherCases.allSatisfy { written in
-                guard let read = cases.first(where: { $0.key == written.key }) else { return false }
-                return read.value.isSuperset(of: written.value, in: &references)
-            }
+        case let (.keyValuePairs(values, keys), .keyValuePairs(otherValues, otherKeys)):
+            return keys.isSuperset(of: otherKeys, in: &references) && values.isSuperset(of: otherValues, in: &references)
         case let (.dictionary(values, keys), .dictionary(otherValues, otherKeys)):
             // A key is text, so a plain string key accepts every integer key, though an integer key never accepts a
             // string one. A listed string key is not compared with integers, which `Int` reads from text such as "+1".

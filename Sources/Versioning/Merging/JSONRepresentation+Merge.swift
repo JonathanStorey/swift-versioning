@@ -3,11 +3,16 @@ extension JSONRepresentation {
     /// the path of every value the two sides changed differently.
     ///
     /// A value only one side changed keeps that side. Where both changed it:
-    /// - An object merges key by key, and a `Dictionary` the same way.
+    /// - An object merges key by key, and a `Dictionary` the same way, also
+    ///   one written as key-value pairs, whose entries are matched by key.
     /// - A `Set` merges by membership: an element either side added is kept,
     ///   and one either side removed is dropped.
     /// - An array merges element by element, like lines. If it cannot, the
     ///   conflict is the whole array.
+    /// - A tuple, such as a `ClosedRange` or a `Duration`, is one value: its
+    ///   positions are not merged apart, since a mix of two sides' positions,
+    ///   such as one side's lower bound with the other's upper bound, may be
+    ///   a value neither wrote or one that does not decode.
     /// - Anything else conflicts.
     ///
     /// At each conflicting path, `merged` holds ours, so `ours[path]`,
@@ -41,35 +46,17 @@ extension JSONRepresentation {
         }
         if isEquivalent(to: theirs) { return self }
 
-        // An enum with associated values encodes as an object whose one key is its case.
-        // When the sides hold different cases, their payloads cannot mix, so it conflicts whole.
-        if case .object(let mine) = self, case .object(let yours) = theirs,
-           mine.count == 1, yours.count == 1, mine[0].key != yours[0].key {
-            if case .dictionary? = schema?.flattened {} else {
-                conflicts.append(path)
-                return self
-            }
-        }
-
         // Both sides changed it, differently.
         switch (schema?.flattened, self, theirs) {
         case (.optional(let wrapped)?, _, _) where self != .null && theirs != .null:
             return merging(theirs, base: base == JSONRepresentation.null ? nil : base, under: wrapped, at: path, conflicts: &conflicts)
         case (.object(let properties, _)?, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { key in properties.first { $0.key == key }?.value }
-        case (.cases(let cases, _)?, .object, .object):
-            // The same case on both sides, since different cases conflicted above, so its payload merges.
-            return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { key in cases.first { $0.key == key }?.value }
-        case let (.tuple(items)?, .array(ours), .array(theirs)):
-            // Each position merges under its own schema when both sides and the base have the same length.
-            let original: [JSONRepresentation]? = if case .array(let elements)? = base { elements } else { nil }
-            guard ours.count == theirs.count, original.map({ $0.count == ours.count }) ?? true else { break }
-            return .array(ours.indices.map { index in
-                let schema: JSONSchema? = index < items.count ? items[index] : nil
-                var position = path
-                position.append(.index(index))
-                return ours[index].merging(theirs[index], base: original?[index], under: schema, at: position, conflicts: &conflicts)
-            })
+        case (.tuple?, .array, .array):
+            // Both sides changed one value differently.
+            break
+        case let (.keyValuePairs(values, keys)?, .array(ours), .array(theirs)):
+            if let merged = Self.mergingPairs(ours, theirs, base: base, keys: keys, values: values, at: path, conflicts: &conflicts) { return merged }
         case (.dictionary(let values, _)?, .object, .object):
             return mergingKeys(theirs, base: base, at: path, conflicts: &conflicts) { _ in values }
         case (nil, .object, .object):
@@ -125,6 +112,64 @@ private extension JSONRepresentation {
             if let value { merged.append((key: key, value: value)) }
         }
         return .object(merged)
+    }
+
+    /// Merges two dictionaries written as key-value pairs entry by entry, as
+    /// `mergingKeys` merges objects,
+    /// matching keys by equivalence. Entries keep ours's order, with keys
+    /// only theirs has at the end. A conflict's path is the index of the
+    /// value in the merged array. `nil` when any side has an odd count, which
+    /// `Dictionary` does not decode.
+    static func mergingPairs(_ ours: [JSONRepresentation], _ theirs: [JSONRepresentation], base: JSONRepresentation?, keys: JSONSchema, values: JSONSchema, at path: Path, conflicts: inout [Path]) -> JSONRepresentation? {
+        typealias Entries = [(key: JSONRepresentation, value: JSONRepresentation)]
+        /// The entries of a flat array, keeping the last value of a repeated key, as `Dictionary` reads it.
+        func entries(_ elements: [JSONRepresentation]) -> Entries? {
+            guard elements.count.isMultiple(of: 2) else { return nil }
+            var entries: Entries = []
+            for index in stride(from: 0, to: elements.count, by: 2) {
+                entries.removeAll { $0.key.isEquivalent(to: elements[index], under: keys) }
+                entries.append((key: elements[index], value: elements[index + 1]))
+            }
+            return entries
+        }
+        func value(for key: JSONRepresentation, in entries: Entries) -> JSONRepresentation? {
+            entries.first { $0.key.isEquivalent(to: key, under: keys) }?.value
+        }
+        guard let mine = entries(ours), let yours = entries(theirs) else { return nil }
+        var original: Entries? = nil
+        if let base {
+            guard case .array(let elements) = base, let baseEntries = entries(elements) else { return nil }
+            original = baseEntries
+        }
+
+        let order: [JSONRepresentation] = mine.map(\.key) + yours.map(\.key).filter { key in value(for: key, in: mine) == nil }
+        var merged: [JSONRepresentation] = []
+        for key in order {
+            let (lhs, rhs) = (value(for: key, in: mine), value(for: key, in: yours))
+            var valuePath = path
+            valuePath.append(.index(merged.count + 1))
+            let result: JSONRepresentation?
+            if let original {
+                let old = value(for: key, in: original)
+                if rhs.isEquivalent(to: old) {
+                    result = lhs
+                } else if lhs.isEquivalent(to: old) {
+                    result = rhs
+                } else if let lhs, let rhs {
+                    result = lhs.merging(rhs, base: old, under: values, at: valuePath, conflicts: &conflicts)
+                } else {
+                    conflicts.append(valuePath)
+                    result = lhs
+                }
+            } else if let lhs, let rhs {
+                result = lhs.merging(rhs, base: nil, under: values, at: valuePath, conflicts: &conflicts)
+            } else {
+                conflicts.append(valuePath)
+                result = lhs
+            }
+            if let result { merged += [key, result] }
+        }
+        return .array(merged)
     }
 
     /// Merges two sets by membership, matching elements by equivalence, or

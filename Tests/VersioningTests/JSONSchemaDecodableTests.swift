@@ -257,9 +257,10 @@ private struct Pair: Decodable {
         try agrees([Level: String].self)
     }
 
-    @Test func dictionariesWrittenAsArraysThrow() {
-        // `JSONEncoder` writes these keys and values in turn in an array, read by position.
-        #expect(throws: DecodingError.self) { try JSONSchema(for: [UUID: String].self) }
+    @Test func dictionariesWrittenAsArraysRecordKeyValuePairs() throws {
+        // `JSONEncoder` writes these keys and values in turn in one flat array.
+        #expect(try JSONSchema(for: [UUID: String].self) == .keyValuePairs(.string(), keys: .string(format: .uuid)))
+        #expect(try JSONSchema(for: [UUID: [Int]].self) == .keyValuePairs(.array(.integer()), keys: .string(format: .uuid)))
     }
 
     @Test func rawValueEnumsWithoutCaseIterableThrow() {
