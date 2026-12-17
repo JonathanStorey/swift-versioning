@@ -84,7 +84,9 @@ private struct Settings: Codable {
     }
 
     @Test func throwsForTypesWithoutASchema() {
+        /// An enum with associated values has no schema.
+        enum Unrecordable: Codable { case value(Int) }
         let json: JSONRepresentation = ["a": 1]
-        #expect(throws: DecodingError.self) { try json.difference(from: json, as: [Bool: Int].self) }
+        #expect(throws: DecodingError.self) { try json.difference(from: json, as: Unrecordable.self) }
     }
 }
