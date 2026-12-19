@@ -98,20 +98,29 @@ extension JSONSchema {
     ///   Instead, `flags` holds a copy for each in which only it changes, to
     ///   `true` or to the second case, with its path. A key path that reads a
     ///   different value on a copy than on `value` finds that copy's path.
+    ///   No unique number or string equals a case's raw value, so an enum's
+    ///   case is never read as some other value's placeholder.
     /// - A value that rejects its unique placeholder, such as a raw-value enum
     ///   or a type that validates its text, is decoded again with the plain
     ///   placeholders `init(for:)` uses, so nothing inside it is listed.
     /// - Each ``Markable`` value is given its own marker, and `markers` holds
     ///   its coding path by its marker.
     public static func placeholder<T: Decodable>(for type: T.Type) throws -> (value: T, markers: [UUID: [String]], scalars: [JSONRepresentation: JSONRepresentation.Path], flags: [(path: JSONRepresentation.Path, value: T)]) {
-        func record(flipping flag: JSONRepresentation.Path?) throws -> (value: T, context: SchemaRecorder.Context) {
+        func record(flipping flag: JSONRepresentation.Path?, avoiding avoided: Set<JSONRepresentation>) throws -> (value: T, context: SchemaRecorder.Context) {
             let context = SchemaRecorder.Context()
             context.usesUniqueScalars = true
             context.flipped = flag
+            context.avoided = avoided
             return (try SchemaRecorder(codingPath: [], context: context).decode(type), context)
         }
-        let (value, context) = try record(flipping: nil)
-        let flags = try context.flags.map { path in (path: path, value: try record(flipping: path).value) }
+        var (value, context) = try record(flipping: nil, avoiding: [])
+        // A unique value that equals a case's raw value, such as an `id` of 1 beside an enum whose first case is 1,
+        // would find that value's path for the enum. The raw values are known only once their enums are decoded, so
+        // the values are handed out again, skipping them.
+        if context.scalars.keys.contains(where: context.caseValues.contains) {
+            (value, context) = try record(flipping: nil, avoiding: context.caseValues)
+        }
+        let flags = try context.flags.map { path in (path: path, value: try record(flipping: path, avoiding: context.avoided).value) }
         return (value, context.markers, context.scalars, flags)
     }
 
@@ -149,6 +158,10 @@ private final class SchemaRecorder: Decoder {
         var usesUniqueScalars = false
         /// The last number handed out for a unique scalar.
         var uniqueCount = 0
+        /// The raw value of every case of each `CaseIterable` raw-value enum decoded, by its JSON.
+        var caseValues: Set<JSONRepresentation> = []
+        /// Values a unique scalar must not take, the `caseValues` of an earlier recording.
+        var avoided: Set<JSONRepresentation> = []
         /// The path of each unique scalar, by its JSON.
         var scalars: [JSONRepresentation: JSONRepresentation.Path] = [:]
         /// The path of each `Bool` and enum with more than one case, in the order they are decoded.
@@ -258,6 +271,11 @@ extension SchemaRecorder {
         // A type that read its keys at runtime has no shape to describe, and its default says it may be anything.
         if case .object(_, readsAllKeys: true) = kind, type is any JSONDefaultable.Type { forgetContents() }
         recordCases(of: type)
+        if let rawValues = rawValues(of: type) {
+            for rawValue in rawValues {
+                if let encodable = rawValue as? any Encodable, let json = try? JSONRepresentation(encodable) { context.caseValues.insert(json) }
+            }
+        }
         // The innermost type names an object first, so an `Optional` around it keeps its name.
         if case .object = kind, title == nil { title = String(describing: type) }
         if let mergeable = type as? any (Mergeable & Codable).Type {
@@ -372,10 +390,15 @@ extension SchemaRecorder {
             if !context.flags.contains(path) { context.flags.append(path) }
             return (path == context.flipped) as? T ?? placeholder
         }
-        guard let unique = unique(like: placeholder), let encodable = unique as? any Encodable,
-              let json = try? JSONRepresentation(encodable) else { return placeholder }
-        context.scalars[json] = path
-        return unique
+        // A value that an enum's case takes is skipped, so the enum is never read as this value.
+        while true {
+            guard let unique = unique(like: placeholder), let encodable = unique as? any Encodable,
+                  let json = try? JSONRepresentation(encodable) else { return placeholder }
+            if !context.avoided.contains(json) {
+                context.scalars[json] = path
+                return unique
+            }
+        }
     }
 
     /// This value's coding path as a ``JSONRepresentation/Path``.
