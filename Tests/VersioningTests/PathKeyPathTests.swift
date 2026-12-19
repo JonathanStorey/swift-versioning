@@ -91,4 +91,29 @@ struct PathKeyPathTests {
     @Test func aValueThatCannotBeToldApartHasNoPath() {
         #expect(path(\.only) == nil, "An enum with one case never changes.")
     }
+
+    @Test func anEnumWhoseCaseEqualsAnotherPlaceholderIsFound() {
+        #expect(JSONRepresentation.Path(keyPath: \Ticket.level)?.description == "$.level", "Its first case is 1, as id's unique number was, and its own unique number is not a case.")
+        #expect(JSONRepresentation.Path(keyPath: \Ticket.word)?.description == "$.word", "Its first case is title's unique string.")
+        #expect(JSONRepresentation.Path(keyPath: \Ticket.id)?.description == "$.id")
+        #expect(JSONRepresentation.Path(keyPath: \Ticket.title)?.description == "$.title")
+        #expect(JSONRepresentation.Path(keyPath: \Ticket.count)?.description == "$.count")
+    }
+}
+
+/// Each enum's first case equals a unique placeholder handed out before it.
+private struct Ticket: Codable {
+    enum Level: Int, Codable, CaseIterable {
+        case low = 1, high = 10
+    }
+
+    enum Word: String, Codable, CaseIterable {
+        case first = "uNIQUE2", second
+    }
+
+    var id: Int
+    var title: String
+    var level: Level
+    var word: Word
+    var count: Int
 }
