@@ -61,6 +61,19 @@ private struct Item: Codable {
         #expect(!JSONSchema.number().contains(.number("01")))
     }
 
+    /// `Set` decodes a repeated element by dropping it, but a schema holds
+    /// only what decodes without loss, so a repeat is not contained.
+    @Test func setRejectsWhatSetWouldDrop() throws {
+        let repeated: JSONRepresentation = [1, 1, 2]
+        let decoded: Set<Int> = try repeated.decode(Set<Int>.self)
+        #expect(decoded == [1, 2], "Set drops the repeat rather than failing.")
+        let schema: JSONSchema = try JSONSchema(for: Set<Int>.self)
+        #expect(!schema.contains(repeated))
+        #expect(!schema.contains([.number("1"), .number("1.0")]), "Numbers repeat by value.")
+        #expect(schema.contains([1, 2]))
+        #expect(try JSONSchema(for: [Int].self).contains(repeated))
+    }
+
     /// `contains` should say yes exactly when decoding succeeds, for values
     /// inside each type's width.
     @Test(arguments: [
