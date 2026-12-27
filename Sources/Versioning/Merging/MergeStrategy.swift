@@ -90,13 +90,10 @@ extension MergeConflict {
     /// `path`, added to `paths`, so a merge can report every part that
     /// conflicts rather than only the first.
     static func collect<T>(into paths: inout [Path], at path: Path, _ body: () throws(MergeConflict) -> T) -> T? {
-        do {
+        do throws(MergeConflict) {
             return try body()
-        } catch let conflict as MergeConflict {
-            paths += conflict.inside(path).paths
-            return nil
         } catch {
-            paths.append(path)
+            paths += error.inside(path).paths
             return nil
         }
     }
