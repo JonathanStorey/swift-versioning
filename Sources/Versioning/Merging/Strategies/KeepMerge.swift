@@ -26,13 +26,10 @@ extension Optional {
     /// Without a side, the conflict stands.
     func resolving<V>(ours: V, theirs: V, _ merge: () throws(MergeConflict) -> V) throws(MergeConflict) -> V
     where Wrapped == KeepMerge<V> {
-        do {
+        do throws(MergeConflict) {
             return try merge()
-        } catch let conflict as MergeConflict {
-            guard let side = self else { throw conflict }
-            return try side.merge(ours: ours, theirs: theirs)
         } catch {
-            guard let side = self else { throw MergeConflict() }
+            guard let side = self else { throw error }
             return try side.merge(ours: ours, theirs: theirs)
         }
     }

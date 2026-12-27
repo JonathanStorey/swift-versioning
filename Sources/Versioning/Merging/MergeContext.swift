@@ -79,14 +79,12 @@ final class MergeContext: @unchecked Sendable {
             guard let value = base[path].flatMap({ $0.decoded(T.self) }) else { return nil }
             original = value
         }
-        do {
+        do throws(MergeConflict) {
             guard let value = try merge(mine, other, original) as? T else { return nil }
             settled.append(path)
             return value
-        } catch let conflict as MergeConflict {
-            if side == nil { failed += conflict.inside(path).paths }
         } catch {
-            if side == nil { failed.append(path) }
+            if side == nil { failed += error.inside(path).paths }
         }
         settled.append(path)
         return nil
@@ -152,7 +150,8 @@ extension Set: IdentifiedMembers where Element: Identifiable & Codable {
             guard let base = base as? Self else { return nil }
             original = Array(base)
         }
-        return try [Element].mergedByID(Array(ours), Array(theirs), base: original, favoring: side).map(Set.init)
+        guard let merged = try [Element].mergedByID(Array(ours), Array(theirs), base: original, favoring: side) else { return nil }
+        return Set(merged)
     }
 }
 

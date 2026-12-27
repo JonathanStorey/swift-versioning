@@ -111,18 +111,15 @@ extension Encodable where Self: Decodable {
             if ours.encodesLike(base) { return theirs }
         }
         if ours.encodesLike(theirs) { return ours }
-        do {
+        do throws(MergeConflict) {
             if let mergeable = Self.self as? any Mergeable.Type, let value = try mergeable.merged(ours, theirs, base: base) as? Self {
                 return value
             }
             let strategy = DefaultMerge<Self>(favoring: side)
             guard let base else { return try strategy.merge(ours: ours, theirs: theirs) }
             return try strategy.merge(base: base, ours: ours, theirs: theirs)
-        } catch let conflict as MergeConflict {
-            guard let side else { throw conflict }
-            return try side.merge(ours: ours, theirs: theirs)
         } catch {
-            guard let side else { throw MergeConflict() }
+            guard let side else { throw error }
             return try side.merge(ours: ours, theirs: theirs)
         }
     }
