@@ -16,7 +16,7 @@ extension JSONSchema {
     ///
     /// - `Date`, `Decimal` and `Float` record `.number`, and `URL`, `Data` and `UUID`
     ///   record `.string`, each with a ``Format``, matching `JSONEncoder`'s
-    ///   default strategies. `URLComponents` records the object it writes.
+    ///   default strategies.
     /// - A fixed-width integer narrower than 64 bits records its bounds, and
     ///   an unsigned one records a minimum of 0.
     /// - A `Set` records ``set(_:)``, and a `Dictionary` keyed by `String`,
@@ -37,8 +37,8 @@ extension JSONSchema {
     ///   allowed values, for example `.string(cases: ["red", "green"])`.
     /// - An array decoded by position, such as `CGPoint`'s `[x, y]`, records
     ///   ``tuple(_:)``.
-    /// - A type the placeholders cannot build, such as one that rejects an
-    ///   empty string, is built from its ``JSONDefaultable/defaultValue``. A
+    /// - A type the placeholders cannot build, such as one that rejects
+    ///   both `"a"` and an empty string, is built from its ``JSONDefaultable/defaultValue``. A
     ///   raw-value type records its raw type, and any other records ``any``,
     ///   since its shape cannot be read.
     /// - Throws `DecodingError.dataCorrupted` for what `JSONSchema` cannot
@@ -156,6 +156,9 @@ private final class SchemaRecorder: Decoder {
         var markers: [UUID: [String]] = [:]
         /// Whether each scalar gets a unique placeholder, for ``JSONSchema/placeholder(for:)``.
         var usesUniqueScalars = false
+        /// The placeholder of each `String` that is not unique. Not empty, as a type may trap on empty text rather
+        /// than throw, as `URLComponents` does on an empty scheme. A type that rejects it gets an empty one.
+        var text = "a"
         /// The last number handed out for a unique scalar.
         var uniqueCount = 0
         /// The raw value of every case of each `CaseIterable` raw-value enum decoded, by its JSON.
@@ -302,7 +305,7 @@ extension SchemaRecorder {
 
     /// Runs `type`'s own `init(from:)` against this recorder.
     ///
-    /// A type that cannot be built from the placeholders, such as a raw-value enum whose empty raw value is not a case,
+    /// A type that cannot be built from the placeholders, such as a raw-value enum with no case `"a"`,
     /// is built another way: a `CaseIterable`
     /// raw-value enum from its first case, and a ``JSONDefaultable`` type from its `defaultValue`. A raw-value type
     /// keeps the raw type it recorded, and any other type records ``JSONSchema/any``, since its shape cannot be read.
@@ -318,6 +321,13 @@ extension SchemaRecorder {
                 if !context.flags.contains(path) { context.flags.append(path) }
                 return path == context.flipped ? cases[1] : first
             }
+            // A type may accept only empty text.
+            if !context.usesUniqueScalars, !context.text.isEmpty {
+                let text = context.text
+                context.text = ""
+                defer { context.text = text }
+                if let value = try? T(from: self) { return value }
+            }
             // A unique placeholder may be what was rejected, so the plain ones are tried before the default.
             if !context.usesUniqueScalars, let defaultValue = (type as? any JSONDefaultable.Type)?.defaultValue as? T {
                 if case .scalar = kind { return defaultValue }
@@ -329,7 +339,7 @@ extension SchemaRecorder {
                 return defaultValue
             }
             if case .scalar = kind {
-                throw unsupported("\(T.self) rejected the recorder's placeholder value (an empty string, zero or false). A raw-value enum can conform to CaseIterable to supply a real case, and any type to JSONDefaultable to supply its default.")
+                throw unsupported("\(T.self) rejected the recorder's placeholder value (\"a\", an empty string, zero or false). A raw-value enum can conform to CaseIterable to supply a real case, and any type to JSONDefaultable to supply its default.")
             }
             if case .object(_, readsAllKeys: true) = kind {
                 throw unsupported("\(Self.listCases(of: T.self)) A type that is not an enum can conform to JSONDefaultable, whose default stands in for any value.")
@@ -567,29 +577,6 @@ private extension SchemaRecorder {
         case is URL.Type: return try scalar(.string(format: .uriReference), URL(fileURLWithPath: "/") as? T)
         case is Data.Type: return try scalar(.string(format: .base64), Data() as? T)
         case is UUID.Type: return try scalar(.string(format: .uuid), UUID.timestamp as? T)  // version 7, so `Timestamp` accepts it
-        case is URLComponents.Type:
-            // Its own decoding traps, rather than throws, on a scheme that is empty or not a valid one, so its fields are
-            // recorded here, in the order it writes them. The placeholder has no scheme, as a reader that changes the
-            // placeholder's text to see what follows would make it one that traps.
-            func field<Value: Equatable>(_ key: String, _ schema: JSONSchema, _ empty: Value) throws -> Value? {
-                let field = try child(for: JSONRepresentation.Path.Segment.key(key))
-                field.isOptional = true
-                let value = try field.scalar(schema, empty)
-                return value == empty ? nil : value
-            }
-            title = "\(type)"
-            var components = URLComponents()
-            let scheme = try child(for: JSONRepresentation.Path.Segment.key("scheme"))
-            scheme.kind = .scalar(.string())
-            scheme.isOptional = true
-            components.user = try field("user", .string(), "")
-            components.password = try field("password", .string(), "")
-            components.host = try field("host", .string(), "")
-            components.port = try field("port", .integer(for: Int.self), 0)
-            components.path = try child(for: JSONRepresentation.Path.Segment.key("path")).scalar(.string(), "")
-            components.query = try field("query", .string(), "")
-            components.fragment = try field("fragment", .string(), "")
-            return components as? T
         default: return nil
         }
     }
@@ -778,7 +765,7 @@ private struct KeyedRecorder<Key: CodingKey>: KeyedDecodingContainerProtocol {
     }
 
     func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool { try recorder.child(for: key).scalar(.boolean, false) }
-    func decode(_ type: String.Type, forKey key: Key) throws -> String { try recorder.child(for: key).scalar(.string(), "") }
+    func decode(_ type: String.Type, forKey key: Key) throws -> String { try recorder.child(for: key).scalar(.string(), recorder.context.text) }
     func decode(_ type: Double.Type, forKey key: Key) throws -> Double { try recorder.child(for: key).scalar(.number(), 0) }
     func decode(_ type: Float.Type, forKey key: Key) throws -> Float { try recorder.child(for: key).scalar(.number(format: .float), 0) }
     func decode(_ type: Int.Type, forKey key: Key) throws -> Int { try recorder.child(for: key).scalar(.integer(for: type), 0) }
@@ -841,7 +828,7 @@ private struct UnkeyedRecorder: UnkeyedDecodingContainer {
     }
 
     mutating func decode(_ type: Bool.Type) throws -> Bool { try nextElement().scalar(.boolean, false) }
-    mutating func decode(_ type: String.Type) throws -> String { try nextElement().scalar(.string(), "") }
+    mutating func decode(_ type: String.Type) throws -> String { try nextElement().scalar(.string(), recorder.context.text) }
     mutating func decode(_ type: Double.Type) throws -> Double { try nextElement().scalar(.number(), 0) }
     mutating func decode(_ type: Float.Type) throws -> Float { try nextElement().scalar(.number(format: .float), 0) }
     mutating func decode(_ type: Int.Type) throws -> Int { try nextElement().scalar(.integer(for: type), 0) }
@@ -885,7 +872,7 @@ private struct SingleValueRecorder: SingleValueDecodingContainer {
     }
 
     func decode(_ type: Bool.Type) throws -> Bool { try recorder.scalar(.boolean, false) }
-    func decode(_ type: String.Type) throws -> String { try recorder.scalar(.string(), "") }
+    func decode(_ type: String.Type) throws -> String { try recorder.scalar(.string(), recorder.context.text) }
     func decode(_ type: Double.Type) throws -> Double { try recorder.scalar(.number(), 0) }
     func decode(_ type: Float.Type) throws -> Float { try recorder.scalar(.number(format: .float), 0) }
     func decode(_ type: Int.Type) throws -> Int { try recorder.scalar(.integer(for: type), 0) }
