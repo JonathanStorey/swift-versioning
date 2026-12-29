@@ -16,7 +16,7 @@ extension JSONSchema {
     ///
     /// - `Date`, `Decimal` and `Float` record `.number`, and `URL`, `Data` and `UUID`
     ///   record `.string`, each with a ``Format``, matching `JSONEncoder`'s
-    ///   default strategies.
+    ///   default strategies. `URLComponents` records the object it writes.
     /// - A fixed-width integer narrower than 64 bits records its bounds, and
     ///   an unsigned one records a minimum of 0.
     /// - A `Set` records ``set(_:)``, and a `Dictionary` keyed by `String`,
@@ -567,6 +567,21 @@ private extension SchemaRecorder {
         case is URL.Type: return try scalar(.string(format: .uriReference), URL(fileURLWithPath: "/") as? T)
         case is Data.Type: return try scalar(.string(format: .base64), Data() as? T)
         case is UUID.Type: return try scalar(.string(format: .uuid), UUID.timestamp as? T)  // version 7, so `Timestamp` accepts it
+        case is URLComponents.Type:
+            // Its own decoding traps, rather than throws, on a scheme that is empty or not a valid one, so its fields are
+            // recorded here. The placeholder has a path alone, the one field that is always written.
+            title = "\(type)"
+            var components = URLComponents()
+            for key in ["scheme", "user", "password", "host", "port", "path", "query", "fragment"] {
+                let field = try child(for: JSONRepresentation.Path.Segment.key(key))
+                if key == "path" {
+                    components.path = try field.scalar(.string(), "")
+                } else {
+                    field.kind = .scalar(key == "port" ? .integer(for: Int.self) : .string())
+                    field.isOptional = true
+                }
+            }
+            return components as? T
         default: return nil
         }
     }

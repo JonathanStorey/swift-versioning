@@ -153,6 +153,7 @@ JSON's shape:
 | --- | --- | --- |
 | `UUID` | `.string(format: .uuid)` | `"format": "uuid"` |
 | `URL` | `.string(format: .uriReference)` | `"format": "uri-reference"` |
+| `URLComponents` | `.object(["scheme": .optional(.string()), …, "path": .string(), …])` | `{ "type": "object", ... }` |
 | `Data` | `.string(format: .base64)` | `"contentEncoding": "base64"` |
 | `Date` | `.number(format: .date)` | `"format": "seconds-since-2001"` |
 | `Decimal` | `.number(format: .decimal)` | `"format": "decimal"` |

@@ -361,4 +361,30 @@ private struct Pair: Decodable {
         }
         #expect(parent == .optional(.dictionary(.reference("Node"))))
     }
+
+    private struct Bookmark: Codable, Equatable {
+        var link: URLComponents
+        var alternatives: [URLComponents] = []
+        var other: URLComponents?
+    }
+
+    /// Decoding `URLComponents` from placeholders would trap, as an empty scheme is not a valid one.
+    @Test func urlComponentsAreAnObject() throws {
+        let link = try #require(URLComponents(string: "https://user:word@example.com:8080/a/b?c=d#e"))
+        let schema = try JSONSchema(for: Bookmark.self)
+        guard case .object(let properties, _) = schema, case .object(let fields, title: "URLComponents")? = properties.first(where: { $0.key == "link" })?.value else {
+            Issue.record("Not an object"); return
+        }
+        // Every field it can write, and what it writes fits.
+        guard case .object(let written) = try JSONRepresentation(link) else { Issue.record("Not an object"); return }
+        #expect(Set(fields.map(\.key)) == Set(written.map(\.key)))
+        for value in [Bookmark(link: link, alternatives: [link], other: link), Bookmark(link: URLComponents())] {
+            #expect(schema.contains(try JSONRepresentation(value)))
+        }
+        #expect(!schema.contains(["link": ["path": "", "port": "80"], "alternatives": []]))
+
+        let recorded = try JSONSchema.placeholder(for: Bookmark.self)
+        #expect(recorded.scalars[.string(recorded.value.link.path)]?.description == "$.link.path")
+        #expect(recorded.scalars[.string(try #require(recorded.value.other).path)]?.description == "$.other.path")
+    }
 }
