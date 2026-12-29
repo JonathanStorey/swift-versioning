@@ -110,7 +110,7 @@ private struct Note: Codable {
 
     @Test func aTypeThatRejectsItsPlaceholderGetsThePlainOne() throws {
         #expect(recorded.value.mood == .calm, "A raw-value enum falls back as before.")
-        #expect(recorded.value.slug.text == "")
+        #expect(recorded.value.slug.text == "a")
         #expect(try path(recorded.value.slug.text) == nil)
     }
 

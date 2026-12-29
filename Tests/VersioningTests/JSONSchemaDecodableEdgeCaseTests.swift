@@ -104,6 +104,26 @@ private struct DecodesKeyAsTwoKinds: Decodable {
     }
 }
 
+/// Accepts text of one length only.
+private struct Sized<Length: TextLength>: Decodable {
+    init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        guard text.count == Length.count else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Not \(Length.count) characters"))
+        }
+    }
+}
+
+private protocol TextLength { static var count: Int { get } }
+private enum Zero: TextLength { static var count: Int { 0 } }
+private enum One: TextLength { static var count: Int { 1 } }
+private enum Two: TextLength { static var count: Int { 2 } }
+
+private struct Link: Codable {
+    var id: Int
+    var link: URLComponents
+}
+
 private struct NonEmptyName: Decodable {
     var value: String
 
@@ -247,9 +267,31 @@ private struct Trunk: Codable {
         #expect(throws: DecodingError.self) { try JSONSchema(for: DecodesKeyAsTwoKinds.self) }
     }
 
+    @Test func aTypeMayRejectEmptyTextOrAcceptOnlyThat() throws {
+        #expect(try JSONSchema(for: NonEmptyName.self) == .string())
+        #expect(try JSONSchema(for: Sized<Zero>.self) == .string())
+        #expect(try JSONSchema(for: Sized<One>.self) == .string())
+        #expect(try JSONSchema(for: [Sized<Zero>].self) == .array(.string()))
+    }
+
+    /// It traps on an empty scheme.
+    @Test func urlComponentsRecordTheirFields() throws {
+        let schema = try JSONSchema(for: Link.self)
+        let url = try #require(URLComponents(string: "https://user:secret@example.com:8080/a?b=c#d"))
+        for link in [url, URLComponents()] {
+            #expect(schema.contains(try JSONRepresentation(Link(id: 1, link: link))))
+        }
+        #expect(!schema.contains(try JSONRepresentation(parsing: #"{"id":1,"link":{"path":"/","port":"8080"}}"#)))
+        let recorded = try JSONSchema.placeholder(for: Link.self)
+        for (key, value) in [("scheme", recorded.value.link.scheme), ("host", recorded.value.link.host), ("path", recorded.value.link.path)] {
+            #expect(recorded.scalars[try JSONRepresentation(value)]?.description == "$.link.\(key)")
+        }
+        #expect(recorded.scalars[try JSONRepresentation(recorded.value.link.port)]?.description == "$.link.port")
+    }
+
     @Test func validatingInitThrowsWithPlaceholderMessage() {
         do {
-            _ = try JSONSchema(for: NonEmptyName.self)
+            _ = try JSONSchema(for: Sized<Two>.self)
             Issue.record("Expected an error")
         } catch DecodingError.dataCorrupted(let context) {
             #expect(context.debugDescription.contains("placeholder"))
