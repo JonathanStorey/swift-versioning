@@ -385,6 +385,8 @@ private struct Pair: Decodable {
 
         let recorded = try JSONSchema.placeholder(for: Bookmark.self)
         #expect(recorded.scalars[.string(recorded.value.link.path)]?.description == "$.link.path")
+        #expect(recorded.scalars[.string(try #require(recorded.value.link.host))]?.description == "$.link.host")
+        #expect(recorded.scalars[try JSONRepresentation(#require(recorded.value.link.port))]?.description == "$.link.port")
         #expect(recorded.scalars[.string(try #require(recorded.value.other).path)]?.description == "$.other.path")
     }
 }

@@ -569,18 +569,26 @@ private extension SchemaRecorder {
         case is UUID.Type: return try scalar(.string(format: .uuid), UUID.timestamp as? T)  // version 7, so `Timestamp` accepts it
         case is URLComponents.Type:
             // Its own decoding traps, rather than throws, on a scheme that is empty or not a valid one, so its fields are
-            // recorded here. The placeholder has a path alone, the one field that is always written.
+            // recorded here, in the order it writes them. The placeholder has no scheme, as a reader that changes the
+            // placeholder's text to see what follows would make it one that traps.
+            func field<Value: Equatable>(_ key: String, _ schema: JSONSchema, _ empty: Value) throws -> Value? {
+                let field = try child(for: JSONRepresentation.Path.Segment.key(key))
+                field.isOptional = true
+                let value = try field.scalar(schema, empty)
+                return value == empty ? nil : value
+            }
             title = "\(type)"
             var components = URLComponents()
-            for key in ["scheme", "user", "password", "host", "port", "path", "query", "fragment"] {
-                let field = try child(for: JSONRepresentation.Path.Segment.key(key))
-                if key == "path" {
-                    components.path = try field.scalar(.string(), "")
-                } else {
-                    field.kind = .scalar(key == "port" ? .integer(for: Int.self) : .string())
-                    field.isOptional = true
-                }
-            }
+            let scheme = try child(for: JSONRepresentation.Path.Segment.key("scheme"))
+            scheme.kind = .scalar(.string())
+            scheme.isOptional = true
+            components.user = try field("user", .string(), "")
+            components.password = try field("password", .string(), "")
+            components.host = try field("host", .string(), "")
+            components.port = try field("port", .integer(for: Int.self), 0)
+            components.path = try child(for: JSONRepresentation.Path.Segment.key("path")).scalar(.string(), "")
+            components.query = try field("query", .string(), "")
+            components.fragment = try field("fragment", .string(), "")
             return components as? T
         default: return nil
         }
