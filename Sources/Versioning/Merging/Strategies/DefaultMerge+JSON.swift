@@ -64,8 +64,8 @@ extension JSONMerge {
 // MARK: Merging by shape
 
 private extension JSONMerge {
-    /// The merge of JSON alone: by schema, then by `id` where an array of
-    /// identified elements conflicts, then by `favoring`.
+    /// The merge of JSON alone: by schema, with each array of identified
+    /// elements by `id`, and each conflict by `favoring`.
     func mergedByShape(
         _ ours: JSONRepresentation,
         _ theirs: JSONRepresentation,
@@ -73,27 +73,28 @@ private extension JSONMerge {
         favoring: KeepMerge<JSONRepresentation>?
     ) -> (merged: JSONRepresentation, conflicts: [JSONRepresentation.Path]) {
         guard let schema else { return (ours, ours == theirs ? [] : [[]]) }
-        let result = ours.merging(theirs, base: base, under: schema)
-        var merged = result.merged
+        // What `favoring` settled by id, at its place in the merge.
+        var settled: [JSONRepresentation.Path] = []
         var conflicts: [JSONRepresentation.Path] = []
-        for path in result.conflicts {
+        var merged = ours.merging(theirs, base: base, under: schema, at: [], conflicts: &conflicts) { mine, yours, original, element, path, conflicts in
             let elementPath = schema.spelling(of: path) + [.index(0)]
-            if case .array(let element)? = schema.schema(at: path)?.unwrapped, let idPath = idPath(at: elementPath, element: element),
-               case .array(let mine)? = ours[path], case .array(let yours)? = theirs[path],
-               let result = rooted(at: elementPath, schema: element).mergedByID(mine, yours, base: base?[path]?.elements, by: idPath, favoring: favoring) {
-                merged[path] = .array(result.merged)
-                conflicts += result.conflicts.map { path + $0 }
-            } else {
-                if case .theirs? = favoring { merged[path] = theirs[path] }
-                conflicts.append(path)
-            }
+            guard let idPath = idPath(at: elementPath, element: element),
+                  let result = rooted(at: elementPath, schema: element).mergedByID(mine, yours, base: original, by: idPath, favoring: favoring) else { return nil }
+            let paths = result.conflicts.map { path + $0 }
+            if favoring == nil { conflicts += paths } else { settled += paths }
+            return result.merged
         }
-        return (merged, conflicts)
+        if case .theirs? = favoring {
+            for path in conflicts { merged[path] = theirs[path] }
+        }
+        return (merged, conflicts + settled)
     }
 
-    /// Arrays merged by the `id` at `idPath` in each element, in ours's order
-    /// with elements only theirs has at the end, or `nil` when an element has
-    /// no `id`. Here `self` merges one element.
+    /// Arrays merged by the `id` at `idPath` in each element, as
+    /// ``IdentifiedElementMerge`` does: in ours's order, unless only theirs
+    /// reordered, with the other side's additions after the element each
+    /// follows there. `nil` when an element has no `id`, or two have the same.
+    /// Here `self` merges one element.
     func mergedByID(
         _ ours: [JSONRepresentation],
         _ theirs: [JSONRepresentation],
@@ -101,37 +102,57 @@ private extension JSONMerge {
         by idPath: JSONRepresentation.Path,
         favoring: KeepMerge<JSONRepresentation>?
     ) -> (merged: [JSONRepresentation], conflicts: [JSONRepresentation.Path])? {
-        guard let oursByID = ours.byID(idPath), let theirsByID = theirs.byID(idPath) else { return nil }
-        let baseByID = base?.byID(idPath) ?? [:]
+        guard let oursByID = ours.byID(idPath), let theirsByID = theirs.byID(idPath), let baseByID = (base ?? []).byID(idPath) else { return nil }
+        /// The ids of the elements `side` shares with the base, in its order.
+        func shared(_ side: [JSONRepresentation]) -> [JSONRepresentation] { side.map { $0[idPath]! }.filter { baseByID[$0] != nil } }
+        /// Whether `side` reordered the elements it shares with the base.
+        func isReordered(_ side: [JSONRepresentation], _ byID: [JSONRepresentation: JSONRepresentation]) -> Bool {
+            shared(side) != shared(base ?? []).filter { byID[$0] != nil }
+        }
+        let theirsLead = !isReordered(ours, oursByID) && isReordered(theirs, theirsByID)
+        let (leader, follower, leaderByID) = theirsLead ? (theirs, ours, theirsByID) : (ours, theirs, oursByID)
         let keepsTheirs = if case .theirs? = favoring { true } else { false }
-        var merged: [JSONRepresentation] = []
-        var conflicts: [JSONRepresentation.Path] = []
 
-        for mine in ours {
-            let original = baseByID[mine[idPath]!]
-            if let yours = theirsByID[mine[idPath]!] {
+        /// The element with `id`, merged, or `nil` when it goes.
+        func element(_ id: JSONRepresentation) -> (id: JSONRepresentation, value: JSONRepresentation, conflicts: [JSONRepresentation.Path])? {
+            let original = baseByID[id]
+            switch (oursByID[id], theirsByID[id]) {
+            case let (mine?, yours?):
                 let result = mergedByShape(mine, yours, base: original, favoring: favoring)
-                conflicts += result.conflicts.map { [.index(merged.count)] + $0 }
-                merged.append(result.merged)
-            } else if let original, mine != original {
+                return (id, result.merged, result.conflicts)
+            case (let mine?, nil):
+                guard let original else { return (id, mine, []) }  // Ours added it.
+                if mine.isEquivalent(to: original) { return nil }
                 // Theirs removed what ours changed.
-                conflicts.append([.index(merged.count)])
-                if !keepsTheirs { merged.append(mine) }
-            } else if original == nil {
-                merged.append(mine)  // Ours added it.
-            }
-        }
-        for yours in theirs where oursByID[yours[idPath]!] == nil {
-            let original = baseByID[yours[idPath]!]
-            if let original, yours != original {
+                removals += keepsTheirs ? 1 : 0
+                return keepsTheirs ? nil : (id, mine, [[]])
+            case (nil, let yours?):
+                guard let original else { return (id, yours, []) }  // Theirs added it.
+                if yours.isEquivalent(to: original) { return nil }
                 // Ours removed what theirs changed.
-                conflicts.append([.index(merged.count)])
-                if keepsTheirs { merged.append(yours) }
-            } else if original == nil {
-                merged.append(yours)  // Theirs added it.
+                removals += keepsTheirs ? 0 : 1
+                return keepsTheirs ? (id, yours, [[]]) : nil
+            case (nil, nil):
+                return nil
             }
         }
-        return (merged, conflicts)
+        // The conflicts that a removal won, which have no place in the merge.
+        var removals = 0
+        var merged = leader.compactMap { element($0[idPath]!) }
+        var kept = Set(merged.map(\.id))
+        var predecessor: JSONRepresentation?
+        for other in follower {
+            let id = other[idPath]!
+            if leaderByID[id] == nil, let element = element(id) {
+                let index = merged.firstIndex { $0.id == predecessor }.map { $0 + 1 } ?? 0
+                merged.insert(element, at: index)
+                kept.insert(id)
+            }
+            if kept.contains(id) { predecessor = id }
+        }
+        var conflicts: [JSONRepresentation.Path] = removals > 0 ? [[]] : []
+        for (index, element) in merged.enumerated() { conflicts += element.conflicts.map { [.index(index)] + $0 } }
+        return (merged.map(\.value), conflicts)
     }
 
     /// The path of the `id` in each element of the array whose element is at
@@ -276,20 +297,20 @@ private extension JSONRepresentation.Path {
     }
 }
 
-private extension JSONRepresentation {
+extension JSONRepresentation {
+    /// The elements of an array, or `nil` for any other value.
     var elements: [JSONRepresentation]? {
         if case .array(let elements) = self { elements } else { nil }
     }
 }
 
 private extension [JSONRepresentation] {
-    /// Each element keyed by the `id` at `idPath`, keeping the first of any
-    /// repeated id, or `nil` when one has no `id`.
+    /// Each element keyed by the `id` at `idPath`, or `nil` when one has no
+    /// `id` or two have the same.
     func byID(_ idPath: JSONRepresentation.Path) -> [JSONRepresentation: JSONRepresentation]? {
         var result: [JSONRepresentation: JSONRepresentation] = [:]
         for element in self {
-            guard let id = element[idPath] else { return nil }
-            if result[id] == nil { result[id] = element }
+            guard let id = element[idPath], result.updateValue(element, forKey: id) == nil else { return nil }
         }
         return result
     }
