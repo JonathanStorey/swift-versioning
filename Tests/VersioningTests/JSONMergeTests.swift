@@ -122,6 +122,42 @@ struct JSONMergeTests {
         #expect(result.merged.entries == [Entry(id: 1, text: "one, edited by us")])
     }
 
+    /// One side moves an element that the other changes. As lines it would be in the array twice.
+    @Test func anElementMovedAndChangedIsKeptOnce() throws {
+        var base = base, ours = base, theirs = base
+        base.entries = [Entry(id: 1, text: "one"), Entry(id: 2, text: "two")]
+        ours.entries = [Entry(id: 2, text: "two"), Entry(id: 1, text: "one")]
+        theirs.entries = [Entry(id: 1, text: "one, edited"), Entry(id: 2, text: "two")]
+        let merged = [Entry(id: 2, text: "two"), Entry(id: 1, text: "one, edited")]
+        #expect(try merge(base: base, ours: ours, theirs: theirs).merged.entries == merged)
+        #expect(try merge(base: base, ours: theirs, theirs: ours).merged.entries == merged)
+    }
+
+    /// JSON merges as the values do: every edit, addition, removal and move of random lists, favoring either side.
+    @Test(arguments: [true, false]) func identifiedArraysMergeAsTheirTypeDoes(favorsOurs: Bool) throws {
+        var random = SystemRandomNumberGenerator()
+        func edited(_ entries: [Entry], adding ids: ClosedRange<Int>) -> [Entry] {
+            var entries = entries
+            for id in ids where Bool.random(using: &random) {
+                switch Int.random(in: 0..<4, using: &random) {
+                case 0: entries.insert(Entry(id: id, text: "new"), at: Int.random(in: 0...entries.count, using: &random))
+                case 1: if let index = entries.indices.randomElement(using: &random) { entries.remove(at: index) }
+                case 2: if let index = entries.indices.randomElement(using: &random) { entries[index].text += " \(id)" }
+                default: entries.shuffle(using: &random)
+                }
+            }
+            return entries
+        }
+        for _ in 0..<500 {
+            let base = (0..<Int.random(in: 0..<6, using: &random)).map { Entry(id: $0, text: "\($0)") }
+            let ours = edited(base, adding: 10...13), theirs = edited(base, adding: 20...23)
+            let typed = try IdentifiedElementMerge<Entry>(favoring: favorsOurs ? .ours : .theirs).merge(base: base, ours: ours, theirs: theirs)
+            let json = try DefaultMerge<JSONRepresentation>(favoring: favorsOurs ? .ours : .theirs, for: [Entry].self)
+                .merge(base: JSONRepresentation(base), ours: JSONRepresentation(ours), theirs: JSONRepresentation(theirs))
+            #expect(try json.decode([Entry].self) == typed, "base \(base) ours \(ours) theirs \(theirs)")
+        }
+    }
+
     @Test func infersSchemaWhenNoneGiven() throws {
         var ours = base, theirs = base
         ours.title = "Ours"
