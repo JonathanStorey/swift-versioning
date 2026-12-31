@@ -146,7 +146,7 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
     @Test func aKeyChangesItsSchemaAndId() throws {
         let uuidKeys = try JSONSchema(for: [UUID: Int].self), stringKeys = try JSONSchema(for: [String: Int].self)
         #expect(uuidKeys != stringKeys)
-        #expect(uuidKeys.id != stringKeys.id)
+        #expect(uuidKeys.checksum() != stringKeys.checksum())
         #expect(!uuidKeys.isSuperset(of: stringKeys) && !stringKeys.isSuperset(of: uuidKeys))
         #expect(JSONSchema.keyValuePairs(.number(), keys: .string()).isSuperset(of: .keyValuePairs(.integer(), keys: .string(format: .uuid))))
         #expect(!JSONSchema.keyValuePairs(.integer(), keys: .string()).isSuperset(of: .keyValuePairs(.number(), keys: .string())))

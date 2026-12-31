@@ -315,7 +315,7 @@ private struct Pair: Decodable {
         #expect(untitled.title == nil)
         #expect(titled == untitled)
         #expect(titled.hashValue == untitled.hashValue)
-        #expect(titled.id == untitled.id)
+        #expect(titled.checksum() == untitled.checksum())
         #expect(JSONSchema.object([], title: "A") == .object([], title: "B"))
         #expect(JSONSchema.string(cases: ["a"], title: "A").isSuperset(of: .string(cases: ["a"], title: "B")))
     }

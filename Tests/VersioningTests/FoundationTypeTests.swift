@@ -15,7 +15,7 @@ import Testing
         #expect(schema.contains(json), "\(T.self) \(json)")
         #expect(try JSONRepresentation(parsing: JSONEncoder().encode([value])).isEquivalent(to: [json]) || value is any SetAlgebra, "\(T.self) \(json)")
         let read = try JSONDecoder().decode(JSONSchema.self, from: JSONEncoder().encode(schema))
-        #expect(read == schema && read.id == schema.id, "\(T.self)")
+        #expect(read == schema && read.checksum() == schema.checksum(), "\(T.self)")
         #expect(throws: Never.self, "\(T.self)") { try JSONSchema.placeholder(for: T.self) }
     }
 

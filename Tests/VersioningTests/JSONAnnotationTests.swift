@@ -98,7 +98,7 @@ private struct Clash: Codable {
         let plain = annotated.unannotated
         #expect(annotated == plain)
         #expect(annotated.hashValue == plain.hashValue)
-        #expect(annotated.id == plain.id)
+        #expect(annotated.checksum() == plain.checksum())
         #expect(annotated.isCompatible(with: plain))
         #expect(annotated.contains(["nickname": "a", "name": "b", "age": 1]))
         #expect(!annotated.contains(["nickname": "a", "name": 2, "age": 1]))

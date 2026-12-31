@@ -167,7 +167,7 @@ JSON's shape:
 
 A struct, class or raw-value enum also records its Swift name as a `title`,
 such as `"title": "Note"`. `title` is a 2020-12 annotation, so it describes
-the schema without changing what it accepts. Equality, compatibility and `id`
+the schema without changing what it accepts. Equality, compatibility and the checksum
 ignore it, so renaming a type keeps its schema the same.
 
 A type that conforms to `JSONAnnotatable` adds its `JSONAnnotation`s to the
@@ -196,7 +196,7 @@ Wrappers stack. A keyword's values merge, so `@Queryable @Sortable` can
 write `"x-cloudkit": ["queryable", "sortable"]`, and a repeated flag or text
 is kept once. Two different texts for `description` or `$comment`, or
 `readOnly` with `writeOnly`, throw. Like
-`title`, annotations never change equality, compatibility, merging or `id`.
+`title`, annotations never change equality, compatibility, merging or the checksum.
 
 A dictionary keyed by any `CodingKeyRepresentable` type also records as
 `.dictionary`, since `JSONEncoder` writes it as an object, and its `keys`
@@ -275,16 +275,22 @@ behind the schema can decode it.
 current.contains(storedJSON)     // V2 can decode this stored value
 ```
 
-### Identity
+### Checksum
 
-`id` is a stable `UUID` computed from the schema alone: the ``Checksum`` of
-its JSON text with every object's keys sorted. It is the same on every
-platform, launch and Swift version, and equal schemas share it, so it works as
-a version tag for stored data. Compatibility is not transitive, so use the
-checks above rather than comparing ids when versions differ.
+A schema is `Digestible`, so `checksum()` is a stable ``Checksum`` of the schema
+alone: its JSON text with every object's keys sorted, without titles or
+annotations. It is the same on every platform, launch and Swift version, and
+equal schemas share it, so it works as a version tag for stored data.
+Compatibility is not transitive, so use the checks above rather than comparing
+checksums when versions differ.
 
+```swift
+let version: Checksum = try JSONSchema(for: Note.self).checksum()
+```
+
+It writes and hashes the whole schema, so keep it when you need it repeatedly.
 A schema stored with `Codable` reads back to an equal schema with the same
-`id`.
+checksum.
 
 ## JSONDifference
 

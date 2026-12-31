@@ -450,7 +450,7 @@ private let corpus: [JSONSchema] = [
             #expect(text.matches(of: /"\$ref":"#([^"]+)"/).allSatisfy { anchors.contains(String($0.1)) }, "\(text)")
             let read = try #require(JSONSchema(document: schema.json))
             #expect(read == schema)
-            #expect(read.id == schema.id)
+            #expect(read.checksum() == schema.checksum())
             #expect(read.json == schema.json)
         }
     }
