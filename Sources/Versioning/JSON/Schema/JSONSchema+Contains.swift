@@ -7,8 +7,11 @@ extension JSONSchema {
     /// - `any` accepts every value.
     /// - An object ignores keys it does not declare.
     /// - An optional property may be missing or `null`.
-    /// - An `integer` accepts any number with a whole value, including text
-    ///   such as `1.0` and `1e2`, and a `number` accepts any finite number.
+    /// - An `integer` accepts any number with a whole value that fits the type,
+    ///   including text such as `1.0` and `1e2`: up to `Int64.max` where the
+    ///   schema has no `minimum`, as for `Int`, and up to `UInt64.max` where
+    ///   it has one and no `maximum`, as for `UInt`. A `number` accepts any
+    ///   number its type holds, so a `Float` refuses `1e39`.
     /// - A restricted `cases` list must contain the value, and an integer
     ///   must lie within its bounds.
     /// - A string with a `format` must parse as that type, with
@@ -20,12 +23,14 @@ extension JSONSchema {
     ///   must read as an `Int`, as `JSONDecoder` requires. Key-value pairs
     ///   need an even count, keys and values in turn.
     ///
-    /// `Float` has no bounds in a schema, so `1e39` is reported as
-    /// decodable by a `Float` property.
+    /// Neither ``json`` nor the set relations know the bounds that a type does
+    /// not write, those of `Int`, `UInt`, `Double`, `Decimal` and `Float`.
+    /// Otherwise a schema is the set of values its type decodes: when
+    /// `a.isSubset(of: b)` and `a.contains(v)`, then `b.contains(v)`.
     ///
-    /// A schema is the set of values its type decodes, so this agrees with
-    /// the set relations: when `a.isSubset(of: b)` and `a.contains(v)`, then
-    /// `b.contains(v)`.
+    /// What a type checks beyond its shape is not in its schema, such as that
+    /// a range's bounds are in order, or the cases of an enum whose raw value
+    /// is a `Double`.
     ///
     /// A `reference` is checked against the enclosing object it names.
     public func contains(_ value: JSONRepresentation) -> Bool {
@@ -57,14 +62,14 @@ private extension JSONSchema {
             return true
         case (.optional(let wrapped), _):
             return wrapped.contains(value, in: scope)
-        case (.number, .number):
-            return value.doubleValue != nil
+        case (.number(let format), .number):
+            return value.fits(format)
         case let (.integer(cases, minimum, maximum, _), .number):
-            if let integer = value.int64Value ?? value.doubleValue.flatMap(Int64.init(exactly:)) {
+            if let integer = value.integerText.flatMap({ Int64($0) }) {
                 return (cases?.contains(integer) ?? true) && Self.integer(integer, isAtLeast: minimum, atMost: maximum)
             }
-            // Above `Int64.max`, so only an unbounded integer holds it.
-            return cases == nil && maximum == nil && (value.uint64Value ?? value.doubleValue.flatMap(UInt64.init(exactly:))) != nil
+            // Above `Int64.max`, so only a `UInt` or `UInt64` holds it, whose schema has a minimum and no maximum.
+            return cases == nil && minimum != nil && maximum == nil && value.integerText.flatMap { UInt64($0) } != nil
         case let (.string(cases, format, _), .string(text)):
             return (cases?.contains(text) ?? true) && (format?.accepts(text) ?? true)
         case let (.array(items), .array(elements)):
@@ -89,6 +94,26 @@ private extension JSONSchema {
             }
         default:
             return false
+        }
+    }
+}
+
+private extension JSONRepresentation {
+    /// This number as an integer's text, however it is written, or `nil` when it is not whole or has more digits than
+    /// any integer type.
+    var integerText: String? {
+        numberText.map(\.canonicalJSONNumber).flatMap { $0.utf8.contains(UInt8(ascii: "e")) ? nil : $0 }
+    }
+
+    /// Whether `JSONDecoder` reads this number as the type behind `format`. It refuses one so large that it would read as
+    /// infinity, and one so small that it would read as zero.
+    func fits(_ format: JSONSchema.Format?) -> Bool {
+        guard let text = numberText else { return false }
+        func fits(_ value: some BinaryFloatingPoint) -> Bool { value.isFinite && (value != 0 || text.canonicalJSONNumber == "0") }
+        return switch format {
+        case .float: Float(text).map(fits) ?? false
+        case .decimal: Decimal(string: text).map { !$0.isNaN } ?? false
+        default: Double(text).map(fits) ?? false
         }
     }
 }

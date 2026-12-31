@@ -135,13 +135,13 @@ private struct Tally: Mergeable, Equatable, Sendable {
         let base: [Spot: String] = [Spot(x: 0, y: 0): "home"]
         let ours: [Spot: String] = [Spot(x: 0, y: 0): "home", Spot(x: 1, y: 1): "ours"]
         let theirs: [Spot: String] = [Spot(x: 0, y: 0): "start", Spot(x: 2, y: 2): "theirs"]
-        #expect(try DictionaryKeyedMerge().merge(base: base, ours: ours, theirs: theirs) == [
+        #expect(try DefaultMerge().merge(base: base, ours: ours, theirs: theirs) == [
             Spot(x: 0, y: 0): "start", Spot(x: 1, y: 1): "ours", Spot(x: 2, y: 2): "theirs",
         ])
     }
 
     @Test func aDictionaryKeyBothChangedConflicts() throws {
-        let strategy = DictionaryKeyedMerge<String, Int>()
+        let strategy = DefaultMerge<[String: Int]>()
         #expect(throws: MergeConflict.self) { try strategy.merge(base: ["a": 1], ours: ["a": 2], theirs: ["a": 3]) }
         #expect(try strategy.merge(base: ["a": 1], ours: ["a": 2], theirs: ["a": 2]) == ["a": 2])
         #expect(try strategy.merge(base: ["a": 1, "b": 1], ours: ["b": 1], theirs: ["a": 1, "b": 2]) == ["b": 2])

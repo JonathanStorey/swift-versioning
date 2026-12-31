@@ -39,11 +39,17 @@ private struct DifferenceRecorder {
     var removals: [JSONDifference.Change] = []
     var insertions: [JSONDifference.Change] = []
 
+    /// Each enclosing titled object by its anchor, for a recursive type's references to find.
+    var scope: [String: JSONSchema] = [:]
+
     /// `schema` is the reader's view of this position, or `nil` to compare
     /// everything. A schema that does not fit the values is ignored.
     mutating func compare(_ old: JSONRepresentation, _ new: JSONRepresentation, oldPath: Path, newPath: Path, schema: JSONSchema? = nil) {
-        var schema = schema?.flattened
-        if case .optional(let wrapped)? = schema, old != .null, new != .null { schema = wrapped.flattened }
+        // A `null` fits no shape, so whether the schema is optional does not matter here.
+        let schema: JSONSchema? = schema?.shape(in: scope)
+        let enclosing: [String: JSONSchema] = scope
+        scope = schema?.scope(scope) ?? scope
+        defer { scope = enclosing }
         switch (old, new, schema) {
         case let (.object(old), .object(new), .object(properties, _)?):
             compareDeclared(old, new, properties, oldPath: oldPath, newPath: newPath)
@@ -61,11 +67,16 @@ private struct DifferenceRecorder {
             default: nil
             }
             compareArrays(old, new, oldPath: oldPath, newPath: newPath, items: items)
-        case _ where old.isEquivalent(to: new, under: schema):
+        case _ where seen(old, schema) == seen(new, schema):
             break
         default:
             recordReplacement(old, new, oldPath: oldPath, newPath: newPath)
         }
+    }
+
+    /// What the type `schema` describes reads of `value`, spelled one way.
+    private func seen(_ value: JSONRepresentation, _ schema: JSONSchema?) -> JSONRepresentation {
+        value.canonical(under: schema, in: scope, ignoringUndeclared: true)
     }
 
     mutating func recordReplacement(_ old: JSONRepresentation, _ new: JSONRepresentation, oldPath: Path, newPath: Path) {
@@ -139,9 +150,10 @@ private struct DifferenceRecorder {
     /// is paired in order and compared, and any extra elements are plain
     /// removals or insertions.
     mutating func compareArrays(_ old: [JSONRepresentation], _ new: [JSONRepresentation], oldPath: Path, newPath: Path, items: JSONSchema?) {
+        let (oldSeen, newSeen) = (old.map { seen($0, items) }, new.map { seen($0, items) })
         var removed: Set<Int> = []
         var inserted: Set<Int> = []
-        for change in new.difference(from: old, by: { $0.isEquivalent(to: $1, under: items) }) {
+        for change in newSeen.difference(from: oldSeen) {
             switch change {
             case .remove(let offset, _, _): removed.insert(offset)
             case .insert(let offset, _, _): inserted.insert(offset)
@@ -152,7 +164,7 @@ private struct DifferenceRecorder {
         var movedFrom: [Int: Int] = [:]
         let insertedInOrder = inserted.sorted()
         for oldIndex in removed.sorted() {
-            if let newIndex = insertedInOrder.first(where: { movedFrom[$0] == nil && old[oldIndex].isEquivalent(to: new[$0], under: items) }) {
+            if let newIndex = insertedInOrder.first(where: { movedFrom[$0] == nil && oldSeen[oldIndex] == newSeen[$0] }) {
                 movedTo[oldIndex] = newIndex
                 movedFrom[newIndex] = oldIndex
             }

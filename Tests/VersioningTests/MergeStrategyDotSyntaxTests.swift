@@ -41,7 +41,7 @@ private func merged<Value>(ours: Value, theirs: Value, using strategy: some Merg
         #expect(try merged(base: false, ours: true, theirs: false, using: .trueWins()))
         #expect(try merged(ours: Set(["a"]), theirs: Set(["b"]), using: .union()) == ["a", "b"])
         #expect(try merged(base: Set(["a", "b"]), ours: Set(["a"]), theirs: Set(["a", "b", "c"]), using: .byMembership()) == ["a", "c"])
-        #expect(try merged(base: ["x": 1], ours: ["x": 2], theirs: ["x": 1, "y": 3], using: .byKey()) == ["x": 2, "y": 3])
+        #expect(try merged(base: ["x": 1], ours: ["x": 2], theirs: ["x": 1, "y": 3], using: .default()) == ["x": 2, "y": 3])
         #expect(try merged(base: [1, 2], ours: [0, 1, 2], theirs: [1, 2, 3], using: .byElement()) == [0, 1, 2, 3])
         #expect(try merged(base: "the quick fox", ours: "the slow fox", theirs: "the quick dog", using: .byWord()) == "the slow dog")
     }
@@ -51,7 +51,7 @@ private func merged<Value>(ours: Value, theirs: Value, using strategy: some Merg
         #expect(try merged(base: "the quick fox", ours: "the slow fox", theirs: "the fast fox", using: .byWord(favoring: .ours)) == "the slow fox")
         #expect(try merged(ours: "ours", theirs: "theirs", using: .byWord(favoring: .theirs)) == "theirs", "Without a base, the word merge conflicts.")
         #expect(try merged(base: UInt8(100), ours: UInt8(200), theirs: UInt8(210), using: .sum(favoring: .theirs)) == 210, "An overflow keeps theirs.")
-        #expect(try merged(base: ["x": 1], ours: ["x": 2], theirs: ["x": 3], using: .byKey(favoring: .theirs)) == ["x": 3])
+        #expect(try merged(base: ["x": 1], ours: ["x": 2], theirs: ["x": 3], using: .default(favoring: .theirs)) == ["x": 3])
         #expect(try merged(ours: Set(["a"]), theirs: Set(["b"]), using: .byMembership(favoring: .ours)) == ["a"])
         #expect(try merged(base: [1], ours: [2], theirs: [3], using: .byElement(favoring: .ours)) == [2])
         #expect(throws: MergeConflict()) {
@@ -83,8 +83,8 @@ private func merged<Value>(ours: Value, theirs: Value, using strategy: some Merg
         ours.title = "Ours"
         theirs.title = "Theirs"
         ours.body = "Ours"
-        #expect(try merged(base: base, ours: ours, theirs: theirs, using: .byProperty(favoring: .theirs)) == Card(title: "Theirs", body: "Ours"))
-        #expect(throws: MergeConflict.self) { try merged(base: base, ours: ours, theirs: theirs, using: .byProperty()) }
+        #expect(try merged(base: base, ours: ours, theirs: theirs, using: .default(favoring: .theirs)) == Card(title: "Theirs", body: "Ours"))
+        #expect(throws: MergeConflict.self) { try merged(base: base, ours: ours, theirs: theirs, using: .default()) }
     }
 }
 
@@ -111,7 +111,7 @@ private func merged<Value>(ours: Value, theirs: Value, using strategy: some Merg
         ours.title = "Ours"
         theirs.title = "Theirs"
         #expect(throws: MergeConflict.self) { try ours.merging(with: theirs, from: base) }
-        #expect(try ours.merging(with: theirs, from: base, using: .byProperty(favoring: .theirs)).title == "Theirs")
+        #expect(try ours.merging(with: theirs, from: base, using: .default(favoring: .theirs)).title == "Theirs")
         #expect(try ours.merging(with: theirs, using: .keep(.ours)) == ours)
     }
 }
@@ -163,9 +163,10 @@ private struct Counter: RawRepresentable, Codable, Equatable, Mergeable {
     }
 
     @Test func aDictionaryConflictIsAtItsKey() throws {
-        #expect(throws: MergeConflict(at: [["a"], ["b"]])) {
-            try DictionaryKeyedMerge<String, Int>().merge(base: ["a": 1, "b": 1], ours: ["a": 2, "b": 2], theirs: ["a": 3])
+        let error = #expect(throws: MergeConflict.self) {
+            try DefaultMerge<[String: Int]>().merge(base: ["a": 1, "b": 1], ours: ["a": 2, "b": 2], theirs: ["a": 3])
         }
+        #expect(Set(error?.paths ?? []) == [["a"], ["b"]], "In any order, as a dictionary has none.")
     }
 
     @Test func anIdentifiedElementConflictIsAtItsPosition() throws {
@@ -176,7 +177,7 @@ private struct Counter: RawRepresentable, Codable, Equatable, Mergeable {
         let base = [Item(id: 1, title: "a"), Item(id: 2, title: "b")]
         let ours = [Item(id: 1, title: "a"), Item(id: 2, title: "ours")]
         let theirs = [Item(id: 1, title: "a"), Item(id: 2, title: "theirs")]
-        #expect(throws: MergeConflict(at: [[1, "title"]])) { try IdentifiedElementMerge<Item>().merge(base: base, ours: ours, theirs: theirs) }
+        #expect(throws: MergeConflict(at: [[1, "title"]])) { try DefaultMerge<[Item]>().merge(base: base, ours: ours, theirs: theirs) }
     }
 
     @Test func insideNestsEachPath() {

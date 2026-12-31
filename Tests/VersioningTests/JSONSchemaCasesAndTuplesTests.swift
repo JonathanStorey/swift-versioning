@@ -100,12 +100,12 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
         // wrote, here one that does not even decode.
         let schema = try JSONSchema(for: ClosedRange<Int>.self)
         var conflicts: [JSONRepresentation.Path] = []
-        let merged = ([5, 10] as JSONRepresentation).merging([0, 3], base: [0, 10], under: schema, at: [], conflicts: &conflicts)
+        let merged = ([5, 10] as JSONRepresentation).merging([0, 3], base: [0, 10], under: schema, conflicts: &conflicts)
         #expect(conflicts == [[]])
         #expect(merged == [5, 10], "A conflict keeps ours.")
         // Only one side changed it, so that side wins whole.
         conflicts = []
-        #expect(([0, 10] as JSONRepresentation).merging([0, 3], base: [0, 10], under: schema, at: [], conflicts: &conflicts) == [0, 3])
+        #expect(([0, 10] as JSONRepresentation).merging([0, 3], base: [0, 10], under: schema, conflicts: &conflicts) == [0, 3])
         #expect(conflicts.isEmpty)
     }
 
@@ -168,7 +168,7 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
         let ours: JSONRepresentation = [.string(ids[0]), 10, .string(ids[1]), 2]
         let theirs: JSONRepresentation = [.string(ids[1]), 20, .string(ids[0]), 1, .string(ids[2]), 3]
         var conflicts: [JSONRepresentation.Path] = []
-        let merged = ours.merging(theirs, base: base, under: schema, at: [], conflicts: &conflicts)
+        let merged = ours.merging(theirs, base: base, under: schema, conflicts: &conflicts)
         #expect(conflicts.isEmpty)
         #expect(merged == [.string(ids[0]), 10, .string(ids[1]), 20, .string(ids[2]), 3])
         let decoded: [UUID: Int] = try merged.decode([UUID: Int].self)
@@ -176,7 +176,7 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
 
         // Both change the same value: the conflict is at that value's index, and ours is kept.
         let other: JSONRepresentation = [.string(ids[0]), 99, .string(ids[1]), 2]
-        let conflicted = ours.merging(other, base: base, under: schema, at: [], conflicts: &conflicts)
+        let conflicted = ours.merging(other, base: base, under: schema, conflicts: &conflicts)
         #expect(conflicts == [[.index(1)]])
         #expect(conflicted == ours)
     }
@@ -185,8 +185,20 @@ private func agrees<T: Decodable>(_ type: T.Type, on texts: [String]) throws {
         let schema = try JSONSchema(for: [UUID: Int].self)
         let base: JSONRepresentation = [.string(ids[0]), 1, .string(ids[1]), 2]
         var conflicts: [JSONRepresentation.Path] = []
-        let merged = ([.string(ids[1]), 2] as JSONRepresentation).merging([.string(ids[0]), 1, .string(ids[1]), 5], base: base, under: schema, at: [], conflicts: &conflicts)
+        let merged = ([.string(ids[1]), 2] as JSONRepresentation).merging([.string(ids[0]), 1, .string(ids[1]), 5], base: base, under: schema, conflicts: &conflicts)
         #expect(conflicts.isEmpty)
         #expect(merged == [.string(ids[1]), 5])
+    }
+}
+
+private extension JSONRepresentation {
+    func merging(_ theirs: JSONRepresentation, base: JSONRepresentation?, under schema: JSONSchema, conflicts: inout [Path]) -> JSONRepresentation {
+        let result = JSONMerge(schema: schema).merged(self, theirs, base: base, favoring: nil)
+        conflicts = result.conflicts
+        return result.merged
+    }
+
+    func isEquivalent(to other: JSONRepresentation, under schema: JSONSchema) -> Bool {
+        canonical(under: schema, ignoringUndeclared: true) == other.canonical(under: schema, ignoringUndeclared: true)
     }
 }

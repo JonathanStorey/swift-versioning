@@ -52,19 +52,65 @@ import Testing
         #expect(JSONRepresentation.Path(pointer: "/a~") == nil)
     }
 
-    @Test func randomDifferencesRoundTripAndApplyAsPatches() throws {
-        var generator = SplitMix64(seed: 7)
-        for _ in 0..<300 {
-            let old = JSONRepresentation.random(depth: 3, using: &generator)
-            let new = old.mutated(using: &generator)
+    /// RFC 6901 escapes a `/` or a `~` wherever it stands, also where a combining mark after it makes one `Character`
+    /// of the two.
+    @Test func pointersEscapeByScalar() {
+        for key in ["/\u{301}", "~\u{301}", "a/\u{301}b", "\u{301}", "\r\n/", "👩‍👩‍👧"] {
+            let path: JSONRepresentation.Path = [.key(key), .key(key)]
+            #expect(path.pointer.unicodeScalars.filter { $0 == "/" }.count == 2, "\(key.debugDescription)")
+            #expect(JSONRepresentation.Path(pointer: path.pointer) == path, "\(key.debugDescription)")
+        }
+        #expect((["/\u{301}"] as JSONRepresentation.Path).pointer == "/~1\u{301}")
+        #expect(JSONRepresentation.Path(pointer: "/\u{301}") == ["\u{301}"])
+    }
+
+    /// Every example RFC 6901 gives in section 5, against the document it gives them for.
+    @Test func pointersReadAsTheStandardsExamples() throws {
+        let document = try JSONRepresentation(parsing: #"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#)
+        let examples: [(pointer: String, value: JSONRepresentation)] = [
+            ("", document), ("/foo", ["bar", "baz"]), ("/foo/0", "bar"), ("/", 0), ("/a~1b", 1), ("/c%d", 2), ("/e^f", 3), ("/g|h", 4), ("/i\\j", 5),
+            ("/k\"l", 6), ("/ ", 7), ("/m~0n", 8),
+        ]
+        for (pointer, value) in examples {
+            let path = try #require(JSONRepresentation.Path(pointer: pointer))
+            #expect(document[path] == value, "\(pointer)")
+            #expect(path.pointer == pointer)
+        }
+        #expect(JSONRepresentation.Path(pointer: "/~01") == ["~1"], "`~1` is read before `~0`.")
+    }
+
+    @Test(arguments: [1, 2, 3, 4]) func randomDifferencesRoundTripAndApplyAsPatches(seed: UInt64) throws {
+        for (old, new) in Self.randomEdits(300, seed: seed) {
             let difference = new.difference(from: old)
-            let data = try JSONEncoder().encode(difference)
-            #expect(try JSONDecoder().decode(JSONDifference.self, from: data) == difference)
+            #expect(old.applying(difference)?.isEquivalent(to: new) == true, "\(old) → \(new)")
+            #expect(new.applying(difference.inverted())?.isEquivalent(to: old) == true, "\(new) → \(old)")
+            let decoded = try JSONDecoder().decode(JSONDifference.self, from: JSONEncoder().encode(difference))
+            #expect(old.applying(decoded)?.isEquivalent(to: new) == true, "\(old) → \(new)")
+            #expect(decoded.map(\.parts.path) == difference.map(\.parts.path), "\(old) → \(new)")
             var document = old
             let applied = try JSONRepresentation(difference).arrayValue?.allSatisfy { document.apply($0) } ?? false
-            #expect(applied)
+            #expect(applied, "\(old) → \(new)")
             #expect(document.isEquivalent(to: new), "\(old) → \(new)")
         }
+    }
+
+    fileprivate static func randomEdits(_ count: Int, seed: UInt64) -> [(old: JSONRepresentation, new: JSONRepresentation)] {
+        var generator = SplitMix64(seed: seed)
+        return (0..<count).map { _ in
+            let old = JSONRepresentation.tricky(depth: 3, using: &generator)
+            return (old, old.trickilyEdited(using: &generator))
+        }
+    }
+
+    /// Writes patches for `Scripts/validate-json-schemas.py` to apply with an independent RFC 6902 implementation.
+    @Test func writesPatchesForAnIndependentReader() throws {
+        guard let folder = ProcessInfo.processInfo.environment["JSON_SCHEMA_FIXTURES"] else { return }
+        let directory = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent("patches")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let patches: [JSONRepresentation] = try Self.randomEdits(1000, seed: 5).map { old, new in
+            ["old": old, "new": new, "patch": try JSONRepresentation(new.difference(from: old))]
+        }
+        try Data(JSONRepresentation.array(patches).description.utf8).write(to: directory.appendingPathComponent("random.json"))
     }
 
     @Test func rejectsOperationsThatDoNotSayWhatTheyRemove() {
@@ -76,6 +122,8 @@ import Testing
             #"[{"op":"test","path":"/a","value":1},{"op":"remove","path":"/b"}]"#,
             #"[{"op":"test","path":"/a"},{"op":"remove","path":"/a"}]"#,
             #"[{"op":"add","path":"/a"}]"#,
+            // A difference would apply the removal first, so this patch would mean something else.
+            #"[{"op":"add","path":"/b","value":1},{"op":"test","path":"/a","value":1},{"op":"remove","path":"/a"}]"#,
             #"[{"op":"add","path":"a","value":1}]"#,
             #"[{"op":"add","path":"/0","jsonPath":"$['1']","value":1}]"#,
             #"[{"op":"add","path":"/a","value":1,"associatedWith":-1}]"#,
@@ -97,8 +145,13 @@ import Testing
 private extension JSONRepresentation {
     mutating func apply(_ operation: JSONRepresentation) -> Bool {
         guard case .string(let op)? = operation["op"], case .string(let pointer)? = operation["path"] else { return false }
-        let tokens = pointer.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map {
-            $0.replacingOccurrences(of: "~1", with: "/").replacingOccurrences(of: "~0", with: "~")
+        // By scalar, as the standard reads it: `~1` first, then `~0`.
+        let tokens: [String] = pointer.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map { token in
+            var (key, rest) = (String.UnicodeScalarView(), token[...])
+            while let scalar = rest.popFirst() {
+                if scalar == "~" { key.append(rest.popFirst() == "1" ? "/" : "~") } else { key.append(scalar) }
+            }
+            return String(key)
         }
         return apply(op, at: tokens[...], value: operation["value"])
     }

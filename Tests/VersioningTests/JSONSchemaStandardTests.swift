@@ -12,6 +12,36 @@ import Testing
 private enum Shade: String, Codable, CaseIterable { case light, dark }
 private enum Rank: UInt8, Codable, CaseIterable { case low = 1, high = 9 }
 
+/// A recursive type that a document holds several times.
+private struct Tree: Codable {
+    var name: String
+    var children: [Tree]
+    var byName: [String: Tree]?
+}
+
+private struct Forest: Codable {
+    var first: Tree
+    var second: Tree?
+    var others: [Tree]
+    var byID: [UUID: Tree]
+}
+
+/// Two recursive types of one name, one inside the other.
+private enum Outer {
+    struct Node: Codable {
+        var text: String
+        var children: [Node]
+        var inner: Inner.Node
+    }
+}
+
+private enum Inner {
+    struct Node: Codable {
+        var count: Int
+        var children: [Node]
+    }
+}
+
 private struct Line: Codable { var text: String; var count: Int }
 
 private struct Sample: Codable {
@@ -352,6 +382,9 @@ private let corpus: [JSONSchema] = [
             return changed
         }
 
+        let tree: JSONRepresentation = ["name": "a", "children": [["name": "b", "children": []]], "byName": ["c": ["name": "c", "children": []]]]
+        let broken: JSONRepresentation = ["name": "a", "children": [["name": 1, "children": []]]]
+        let leaf: JSONRepresentation = ["count": 2, "children": []]
         return [
             ("sample", schema, [valid, try json(withoutOptionals), changing("small", to: .number("127.0"))], [
                 changing("small", to: 128),
@@ -379,6 +412,19 @@ private let corpus: [JSONSchema] = [
              [["E621E1F8-C36C-495A-93FC-0C247A3E6E5F", 1, "0F5B6A52-8C1D-4E36-9C3B-5B1C2D7E8F90", 2], []],
              [[1, 2], ["E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "x"], ["not-a-uuid", 1], ["k": 1]]),
             ("bounds", .integer(minimum: -1, maximum: 1), [-1, 0, 1, .number("1e0")], [-2, 2, 0.5]),
+            ("repeated recursion", try JSONSchema(for: Forest.self), [
+                ["first": tree, "second": tree, "others": [tree, tree], "byID": ["E621E1F8-C36C-495A-93FC-0C247A3E6E5F", tree]],
+                ["first": tree, "others": [], "byID": []],
+            ], [
+                ["first": broken, "others": [], "byID": []], ["first": tree, "second": broken, "others": [], "byID": []],
+                ["first": tree, "others": [tree, broken], "byID": []], ["first": tree, "others": [], "byID": ["E621E1F8-C36C-495A-93FC-0C247A3E6E5F", broken]],
+            ]),
+            ("recursive types of one name", try JSONSchema(for: Outer.Node.self), [
+                ["text": "a", "children": [["text": "b", "children": [], "inner": leaf]], "inner": ["count": 1, "children": [leaf]]],
+            ], [
+                ["text": "a", "children": [leaf], "inner": leaf],
+                ["text": "a", "children": [], "inner": ["count": 1, "children": [["text": "b", "children": [], "inner": leaf]]]],
+            ]),
             ("any", .annotated(.any, [.keyword("flag", values: ["v"])]), [.null, true, 1, "a", [1, "b"], ["c": [.null]]], []),
         ]
     }
@@ -391,6 +437,21 @@ private let corpus: [JSONSchema] = [
             for value in fixture.invalid {
                 #expect(!fixture.schema.contains(value), "\(fixture.name) should refuse \(value)")
             }
+        }
+    }
+
+    /// Draft 2020-12 forbids two equal `$anchor`s in one document, and a schema must still read back as itself.
+    @Test func everyAnchorIsWrittenOnce() throws {
+        for schema in [try JSONSchema(for: Forest.self), try JSONSchema(for: Outer.Node.self)] {
+            let text = schema.json.description
+            let anchors = text.matches(of: /"\$anchor":"([^"]+)"/).map { String($0.1) }
+            #expect(anchors.count > 1)
+            #expect(Set(anchors).count == anchors.count, "\(text)")
+            #expect(text.matches(of: /"\$ref":"#([^"]+)"/).allSatisfy { anchors.contains(String($0.1)) }, "\(text)")
+            let read = try #require(JSONSchema(document: schema.json))
+            #expect(read == schema)
+            #expect(read.id == schema.id)
+            #expect(read.json == schema.json)
         }
     }
 

@@ -21,7 +21,7 @@ private struct Place: Codable, Equatable, Sendable {
 private func merge(_ ours: Note, _ theirs: Note, base: Note?) throws -> (merged: Note, conflicts: [JSONRepresentation.Path]) {
     let schema = try JSONSchema(for: Note.self)
     let original = try base.map { try JSONRepresentation($0) }
-    let (merged, conflicts) = try JSONRepresentation(ours).merging(JSONRepresentation(theirs), base: original, under: schema)
+    let (merged, conflicts) = try JSONMerge(schema: schema).merged(JSONRepresentation(ours), JSONRepresentation(theirs), base: original, favoring: nil)
     return (try merged.decode(), conflicts)
 }
 
@@ -119,7 +119,7 @@ private func merge(_ ours: Note, _ theirs: Note, base: Note?) throws -> (merged:
         let schema = try JSONSchema(for: Note.self)
         var json = try JSONRepresentation(base)
         json[["pinned"]] = .null  // Ours writes null where the base leaves the key out.
-        let (merged, conflicts) = try json.merging(JSONRepresentation(theirs), base: JSONRepresentation(base), under: schema)
+        let (merged, conflicts) = try JSONMerge(schema: schema).merged(json, JSONRepresentation(theirs), base: JSONRepresentation(base), favoring: nil)
         #expect(conflicts.isEmpty)
         #expect(try merged.decode(Note.self).pinned == true)
     }
@@ -143,19 +143,19 @@ private func merge(_ ours: Note, _ theirs: Note, base: Note?) throws -> (merged:
         let base: JSONRepresentation = ["kept": 1, "extra": ["a": 1, "b": 1]]
         let ours: JSONRepresentation = ["kept": 1, "extra": ["a": 2, "b": 1]]
         let theirs: JSONRepresentation = ["kept": 1, "extra": ["a": 1, "b": 3]]
-        let (merged, conflicts) = ours.merging(theirs, base: base, under: .object([("kept", .integer())]))
+        let (merged, conflicts) = JSONMerge(schema: .object([("kept", .integer())])).merged(ours, theirs, base: base, favoring: nil)
         #expect(conflicts.isEmpty)
         #expect(merged == ["kept": 1, "extra": ["a": 2, "b": 3]])
     }
 }
 
-@Suite struct PropertyMergeTests {
+@Suite struct DefaultMergeByPropertyTests {
     @Test func mergesWhatDoesNotConflict() throws {
         let base = Note()
         var ours = base, theirs = base
         ours.title = "Ours"
         theirs.tags.insert("c")
-        let merged = try PropertyMerge<Note>().merge(base: base, ours: ours, theirs: theirs)
+        let merged = try DefaultMerge<Note>().merge(base: base, ours: ours, theirs: theirs)
         #expect(merged.title == "Ours")
         #expect(merged.tags == ["a", "b", "c"])
     }
@@ -165,7 +165,7 @@ private func merge(_ ours: Note, _ theirs: Note, base: Note?) throws -> (merged:
         var ours = base, theirs = base
         ours.title = "Ours"
         theirs.title = "Theirs"
-        #expect(throws: MergeConflict.self) { try PropertyMerge<Note>().merge(base: base, ours: ours, theirs: theirs) }
+        #expect(throws: MergeConflict.self) { try DefaultMerge<Note>().merge(base: base, ours: ours, theirs: theirs) }
     }
 
     @Test func keepsTheNamedSideAtEachConflict() throws {
@@ -175,11 +175,11 @@ private func merge(_ ours: Note, _ theirs: Note, base: Note?) throws -> (merged:
         theirs.title = "Theirs"
         ours.body = "Ours"
         theirs.place.floor = 4
-        let favoringTheirs = try PropertyMerge<Note>(favoring: .theirs).merge(base: base, ours: ours, theirs: theirs)
+        let favoringTheirs = try DefaultMerge<Note>(favoring: .theirs).merge(base: base, ours: ours, theirs: theirs)
         #expect(favoringTheirs.title == "Theirs")
         #expect(favoringTheirs.body == "Ours")
         #expect(favoringTheirs.place.floor == 4)
-        let favoringOurs = try PropertyMerge<Note>(favoring: .ours).merge(base: base, ours: ours, theirs: theirs)
+        let favoringOurs = try DefaultMerge<Note>(favoring: .ours).merge(base: base, ours: ours, theirs: theirs)
         #expect(favoringOurs.title == "Ours")
         #expect(favoringOurs.place.floor == 4)
     }
@@ -189,17 +189,17 @@ private func merge(_ ours: Note, _ theirs: Note, base: Note?) throws -> (merged:
         var ours = base, theirs = base
         ours.scores["x"] = nil
         theirs.scores["x"] = 9
-        let merged = try PropertyMerge<Note>(favoring: .theirs).merge(base: base, ours: ours, theirs: theirs)
+        let merged = try DefaultMerge<Note>(favoring: .theirs).merge(base: base, ours: ours, theirs: theirs)
         #expect(merged.scores == ["x": 9, "y": 2])
     }
 
     @Test func withoutABaseEqualValuesMerge() throws {
         let note = Note()
-        #expect(try PropertyMerge<Note>().merge(ours: note, theirs: note) == note)
+        #expect(try DefaultMerge<Note>().merge(ours: note, theirs: note) == note)
         var theirs = note
         theirs.title = "Theirs"
-        #expect(throws: MergeConflict.self) { try PropertyMerge<Note>().merge(ours: note, theirs: theirs) }
-        #expect(try PropertyMerge<Note>(favoring: .theirs).merge(ours: note, theirs: theirs) == theirs)
+        #expect(throws: MergeConflict.self) { try DefaultMerge<Note>().merge(ours: note, theirs: theirs) }
+        #expect(try DefaultMerge<Note>(favoring: .theirs).merge(ours: note, theirs: theirs) == theirs)
     }
 }
 
@@ -234,16 +234,6 @@ private struct Post: Codable, Equatable, Mergeable {
 }
 
 @Suite struct DefaultMergeTests {
-    @Test func propertyMergeReadsOnlyTheShape() throws {
-        let base = Post()
-        var ours = base, theirs = base
-        ours.views = Views(rawValue: 5)
-        theirs.views = Views(rawValue: 4)
-        #expect(throws: MergeConflict.self) { try PropertyMerge<Post>().merge(base: base, ours: ours, theirs: theirs) }
-        #expect(try ours.merging(with: theirs, from: base, using: .byProperty(favoring: .theirs)).views == Views(rawValue: 4))
-        #expect(try ours.merging(with: theirs, from: base, using: .default(favoring: .theirs)).views == Views(rawValue: 6))
-    }
-
     @Test func aMergeablePropertyMergesByItsOwnType() throws {
         let base = Post()
         var ours = base, theirs = base
