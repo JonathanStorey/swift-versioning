@@ -24,7 +24,8 @@
 /// RFC 6902 readers ignore the members it does not define, so any of them
 /// can apply the patch. Decoding reads these operations back into the same
 /// difference, and throws on `replace`, `move`, `copy` or a `remove`
-/// without its `test`, which do not say what they remove.
+/// without its `test`, which do not say what they remove, and on a removal
+/// after an `add`, which a difference, with its removals first, cannot hold.
 extension JSONDifference: Codable {
     public init(from decoder: any Decoder) throws {
         let operations = try decoder.singleValueContainer().decode([JSONRepresentation].self)
@@ -38,6 +39,8 @@ extension JSONDifference: Codable {
             let operation = try PatchOperation(operations[position], or: corrupted)
             switch operation.op {
             case "test":
+                // A difference applies its removals first, so a later one would be read at the wrong place.
+                guard insertions.isEmpty else { throw corrupted("A removal cannot follow an \"add\".") }
                 let next = operations.index(after: position)
                 if next < operations.endIndex, let remove = try? PatchOperation(operations[next], or: corrupted),
                    remove.op == "remove", remove.path == operation.path {
@@ -142,11 +145,12 @@ extension JSONRepresentation.Path {
             case .index(let index):
                 text += String(index)
             case .key(let key):
-                for character in key {
-                    switch character {
+                // By scalar, as a character may join a `/` with the combining marks after it.
+                for scalar in key.unicodeScalars {
+                    switch scalar {
                     case "~": text += "~0"
                     case "/": text += "~1"
-                    default: text.append(character)
+                    default: text.unicodeScalars.append(scalar)
                     }
                 }
             }
@@ -158,18 +162,18 @@ extension JSONRepresentation.Path {
     /// (`0`, or digits without a leading zero) as an index and any other
     /// token as a key. `nil` when the text is not a pointer.
     init?(pointer: String) {
-        guard pointer.isEmpty || pointer.hasPrefix("/") else { return nil }
+        guard pointer.isEmpty || pointer.unicodeScalars.first == "/" else { return nil }
         var segments: [Segment] = []
-        for token in pointer.split(separator: "/", omittingEmptySubsequences: false).dropFirst() {
+        for token in pointer.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).dropFirst() {
             var key = ""
             var escaped = false
-            for character in token {
-                switch (escaped, character) {
+            for scalar in token {
+                switch (escaped, scalar) {
                 case (false, "~"): escaped = true; continue
-                case (true, "0"): key.append("~")
-                case (true, "1"): key.append("/")
+                case (true, "0"): key.unicodeScalars.append("~")
+                case (true, "1"): key.unicodeScalars.append("/")
                 case (true, _): return nil
-                case (false, _): key.append(character)
+                case (false, _): key.unicodeScalars.append(scalar)
                 }
                 escaped = false
             }

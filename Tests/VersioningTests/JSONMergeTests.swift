@@ -44,13 +44,14 @@ private struct Longest: Codable, Equatable, Mergeable {
 }
 
 /// An element whose `id` is encoded as `"uuid"`.
-private struct Tagged: Codable, Identifiable, Equatable {
+private struct Tagged: Codable, Identifiable, Hashable {
     var id: String
     var text: String
+    var count: Int?
 
     enum CodingKeys: String, CodingKey {
         case id = "uuid"
-        case text
+        case text, count
     }
 }
 
@@ -151,7 +152,7 @@ struct JSONMergeTests {
         for _ in 0..<500 {
             let base = (0..<Int.random(in: 0..<6, using: &random)).map { Entry(id: $0, text: "\($0)") }
             let ours = edited(base, adding: 10...13), theirs = edited(base, adding: 20...23)
-            let typed = try IdentifiedElementMerge<Entry>(favoring: favorsOurs ? .ours : .theirs).merge(base: base, ours: ours, theirs: theirs)
+            let typed = try DefaultMerge<[Entry]>(favoring: favorsOurs ? .ours : .theirs).merge(base: base, ours: ours, theirs: theirs)
             let json = try DefaultMerge<JSONRepresentation>(favoring: favorsOurs ? .ours : .theirs, for: [Entry].self)
                 .merge(base: JSONRepresentation(base), ours: JSONRepresentation(ours), theirs: JSONRepresentation(theirs))
             #expect(try json.decode([Entry].self) == typed, "base \(base) ours \(ours) theirs \(theirs)")
@@ -203,6 +204,88 @@ struct JSONMergeTests {
         #expect(result.conflicts.isEmpty)
     }
 
+    /// Both sides edit one element of a set, which by membership alone would be a removal and two additions.
+    @Test func anIdentifiedElementOfASetIsKeptOnce() throws {
+        struct Folder: Codable { var entries: Set<Tagged> }
+        let merged = try DefaultMerge<JSONRepresentation>(for: Folder.self).merge(
+            base: ["entries": [["uuid": "a", "text": "one", "count": 0]]], ours: ["entries": [["uuid": "a", "text": "ours", "count": 0]]],
+            theirs: ["entries": [["uuid": "a", "text": "one", "count": 1]]])
+        #expect(merged == ["entries": [["uuid": "a", "text": "ours", "count": 1]]])
+    }
+
+    /// Inside a recursive type, the schema only refers to the element, which must still merge by `id`.
+    @Test func aRecursiveTypesChildrenMergeByID() throws {
+        struct Node: Codable, Identifiable {
+            var id: Int
+            var name: String
+            var children: [Node]
+        }
+        func node(_ id: Int, _ name: String, _ children: [JSONRepresentation] = []) -> JSONRepresentation {
+            ["id": .number(String(id)), "name": .string(name), "children": .array(children)]
+        }
+        let base = node(0, "root", [node(1, "a", [node(3, "c"), node(4, "d")]), node(2, "b")])
+        let ours = node(0, "root", [node(2, "b"), node(1, "a", [node(4, "d"), node(3, "c")])])
+        let theirs = node(0, "root", [node(1, "A", [node(3, "C"), node(4, "d")]), node(2, "b")])
+        let merged = try DefaultMerge<JSONRepresentation>(for: Node.self).merge(base: base, ours: ours, theirs: theirs)
+        #expect(merged == node(0, "root", [node(2, "b"), node(1, "A", [node(4, "d"), node(3, "C")])]))
+    }
+
+    /// A server may write a `UUID` in lowercase, where Swift writes it in uppercase, and `null` for a missing optional.
+    @Test func whatAServerSpellsItsOwnWayIsUnchanged() throws {
+        struct Step: Codable, Identifiable { var id: UUID; var text: String; var note: String? }
+        let (first, second) = ("E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "0F5B6A52-8C1D-4E36-9C3B-5B1C2D7E8F90")
+        func step(_ id: String, _ text: String) -> JSONRepresentation { ["id": .string(id), "text": .string(text)] }
+        func served(_ id: String, _ text: String) -> JSONRepresentation { ["id": .string(id.lowercased()), "text": .string(text), "note": nil] }
+        let merge = DefaultMerge<JSONRepresentation>(for: [Step].self)
+        #expect(try merge.merge(base: [served(first, "a"), served(second, "b")], ours: [step(first, "ours"), step(second, "b")], theirs: [served(first, "a"), served(second, "theirs")])
+            == [step(first, "ours"), served(second, "theirs")])
+        #expect(try merge.merge(base: [served(first, "a"), served(second, "b")], ours: [step(first, "ours"), step(second, "b")], theirs: [served(first, "a")])
+            == [step(first, "ours")], "Ours did not change the second step, so theirs's removal stands.")
+    }
+
+    @Test func anIDMadeOfSeveralPropertiesMatches() throws {
+        struct Seat: Codable, Identifiable {
+            struct ID: Hashable { var row: Int; var number: Int }
+            var row: Int
+            var number: Int
+            var name: String
+            var id: ID { ID(row: row, number: number) }
+        }
+        func seat(_ row: Int, _ number: Int, _ name: String) -> JSONRepresentation {
+            ["row": .number(String(row)), "number": .number(String(number)), "name": .string(name)]
+        }
+        let merged = try DefaultMerge<JSONRepresentation>(for: [Seat].self).merge(
+            base: [seat(1, 1, "a"), seat(1, 2, "b")], ours: [seat(1, 2, "b"), seat(1, 1, "a")], theirs: [seat(1, 1, "A"), seat(1, 2, "b")])
+        #expect(merged == [seat(1, 2, "b"), seat(1, 1, "A")])
+    }
+
+    /// The path of a conflict in key-value pairs is its index in the merge, which is not where theirs has the key.
+    @Test func aConflictInKeyValuePairsTakesTheirsAtItsKey() throws {
+        let ids = ["E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "0F5B6A52-8C1D-4E36-9C3B-5B1C2D7E8F90"].map(JSONRepresentation.string)
+        let merged = try DefaultMerge<JSONRepresentation>(favoring: .theirs, for: [UUID: Int].self)
+            .merge(base: [ids[0], 1, ids[1], 2], ours: [ids[0], 10, ids[1], 20], theirs: [ids[1], 200, ids[0], 100])
+        #expect(merged == [ids[0], 100, ids[1], 200])
+    }
+
+    @Test func aMergeableTypesOwnConflictIsReported() throws {
+        struct Locked: Codable, Mergeable {
+            var a = 1, b = 1
+            func merging(with theirs: Locked, from base: Locked) throws(MergeConflict) -> Locked { throw MergeConflict() }
+        }
+        struct Box: Codable { var locked = Locked() }
+        #expect(throws: MergeConflict(at: [["locked"]])) {
+            try DefaultMerge<JSONRepresentation>(for: Box.self).merge(base: ["locked": ["a": 1, "b": 1]], ours: ["locked": ["a": 2, "b": 1]], theirs: ["locked": ["a": 1, "b": 2]])
+        }
+    }
+
+    @Test func collectionsBothSidesAddedAreCombined() throws {
+        struct Draft: Codable { var tags: Set<String>?; var scores: [String: Int]?; var steps: [Tagged]? }
+        let merged = try DefaultMerge<JSONRepresentation>(for: Draft.self).merge(
+            base: [:], ours: ["tags": ["a"], "scores": ["x": 1], "steps": [["uuid": "a", "text": "a", "count": 0]]],
+            theirs: ["tags": ["b"], "scores": ["y": 2], "steps": [["uuid": "b", "text": "b", "count": 0]]])
+        #expect(merged == ["tags": ["a", "b"], "scores": ["x": 1, "y": 2], "steps": [["uuid": "b", "text": "b", "count": 0], ["uuid": "a", "text": "a", "count": 0]]])
+    }
+
     // MARK: Mergeable values
 
     @Test func mergeableValuesMergeByTheirOwnRules() throws {
@@ -239,7 +322,7 @@ struct JSONMergeTests {
         let ours = try json(#"{"title":"A","views":0,"tasks":[{"id":"b","views":2},{"id":"a","views":1}],"counts":{}}"#)
         let theirs = try json(#"{"title":"A","views":0,"tasks":[{"id":"a","views":1},{"id":"b","views":3}],"counts":{}}"#)
         let merged = merge.merged(ours, theirs, base: base).merged
-        let views = merged["tasks"]?.elements?.first { $0["id"] == "b" }?["views"]
+        let views = merged["tasks"]?.arrayValue?.first { $0["id"] == "b" }?["views"]
         #expect(views == 4)
     }
 
@@ -265,11 +348,5 @@ private extension DefaultMerge where Value == JSONRepresentation {
     /// The merge with every conflict's path, which never throws.
     func merged(_ ours: JSONRepresentation, _ theirs: JSONRepresentation, base: JSONRepresentation?) -> (merged: JSONRepresentation, conflicts: [JSONRepresentation.Path]) {
         json.merged(ours, theirs, base: base, favoring: favoring)
-    }
-}
-
-private extension JSONRepresentation {
-    var elements: [JSONRepresentation]? {
-        if case .array(let elements) = self { elements } else { nil }
     }
 }

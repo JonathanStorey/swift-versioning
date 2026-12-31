@@ -70,7 +70,8 @@ extension JSONSchema {
             allowedKeys = []
         } else if case .string(let target)? = json["$ref"] {
             guard target.hasPrefix("#"), target.count > 1 else { return nil }
-            schema = .reference(String(target.dropFirst()))
+            // Without the number that tells this anchor from an earlier one of the same type.
+            schema = .reference(String(target.dropFirst().prefix { $0 != "-" }))
             allowedKeys = ["$ref"]
         } else if case .array(let options)? = json["anyOf"] {
             guard options.count == 2, options[1] == Self.null.body, let wrapped = JSONSchema(json: options[0]) else { return nil }
@@ -156,16 +157,28 @@ extension JSONSchema {
     /// optional property is left out of `required`, and undeclared keys are
     /// allowed, as `JSONDecoder` ignores them.
     public var json: JSONRepresentation {
+        var written: Set<String> = []
+        let body: JSONRepresentation = body(referringBy: [:], written: &written)
         guard case .object(let object) = body else { return body }
         return .object([(key: "$schema", value: Self.dialect)] + object)
     }
 
     /// The schema without `"$schema"`, as it is written inside another.
     var body: JSONRepresentation {
+        var written: Set<String> = []
+        return body(referringBy: [:], written: &written)
+    }
+
+    /// Writes ``body``, giving each `$anchor` a name of its own, as 2020-12 requires within one document: a recursive
+    /// type that appears twice is written as `Tree` and then `Tree-2`, and its references with it.
+    ///
+    /// `anchors` holds the name written for the anchor of each enclosing object, and `written` every name so far.
+    private func body(referringBy anchors: [String: String], written: inout Set<String>) -> JSONRepresentation {
         // Annotations are keywords beside the schema's own, sorted so equal
         // schemas write equal JSON.
         if case .annotated(let schema, let annotations) = self {
-            guard case .object(let object) = schema.body else { return schema.body }
+            let body: JSONRepresentation = schema.body(referringBy: anchors, written: &written)
+            guard case .object(let object) = body else { return body }
             return .object(object + annotations.map(\.pair).sorted { $0.key < $1.key })
         }
         switch flattened {
@@ -189,36 +202,47 @@ extension JSONSchema {
             case let format?: object.append((key: "format", value: .string(format.rawValue)))
             }
             return .object(object)
-        case .array(let items): return ["type": "array", "items": items.body]
-        case .set(let items): return ["type": "array", "items": items.body, "uniqueItems": true]
+        case .array(let items): return ["type": "array", "items": items.body(referringBy: anchors, written: &written)]
+        case .set(let items): return ["type": "array", "items": items.body(referringBy: anchors, written: &written), "uniqueItems": true]
         case .tuple(let items):
             assert(!items.isEmpty, "JSONSchema.tuple has no positions, which JSON Schema prefixItems does not allow")
-            return ["type": "array", "prefixItems": .array(items.map(\.body)), "minItems": .number(String(items.count))]
+            return ["type": "array", "prefixItems": .array(items.map { $0.body(referringBy: anchors, written: &written) }), "minItems": .number(String(items.count))]
         case let .keyValuePairs(values, keys):
             // The first two elements are a key and its value. After them, each is either, as JSON Schema cannot say
             // that they alternate.
-            return ["type": "array", "prefixItems": [keys.body, values.body], "items": ["anyOf": [keys.body, values.body]]]
+            let (first, then): ([JSONRepresentation], [JSONRepresentation]) = (
+                [keys, values].map { $0.body(referringBy: anchors, written: &written) }, [keys, values].map { $0.body(referringBy: anchors, written: &written) })
+            return ["type": "array", "prefixItems": .array(first), "items": ["anyOf": .array(then)]]
         case let .dictionary(values, keys):
-            var object: JSONRepresentation.Object = [(key: "type", value: "object"), (key: "additionalProperties", value: values.body)]
+            var object: JSONRepresentation.Object = [(key: "type", value: "object"), (key: "additionalProperties", value: values.body(referringBy: anchors, written: &written))]
             // A `String` key needs no `propertyNames`, as every object key is a string.
             if keys != .string() { object.append((key: "propertyNames", value: keys.propertyNames)) }
             return .object(object)
-        case .optional(let wrapped): return ["anyOf": [wrapped.body, Self.null.body]]
-        case .reference(let anchor): return ["$ref": .string("#" + anchor)]
-        case .annotated(let schema, _): return schema.body
+        case .optional(let wrapped): return ["anyOf": [wrapped.body(referringBy: anchors, written: &written), Self.null.body]]
+        case .reference(let anchor): return ["$ref": .string("#" + (anchors[anchor] ?? anchor))]
+        case .annotated(let schema, _): return schema.body(referringBy: anchors, written: &written)
         case .object(let properties, let title):
             assert(Set(properties.map(\.key)).count == properties.count, "JSONSchema.object has duplicate property names")
             // `required` is a set in JSON Schema. Sorting it means equal
             // schemas, whatever their property order, write equal JSON.
             var object: JSONRepresentation.Object = [(key: "type", value: "object")]
+            var anchors: [String: String] = anchors
             if let title {
                 object.append((key: "title", value: .string(title)))
-                if properties.contains(where: { $0.value.references(Self.anchor(title)) }) {
-                    object.append((key: "$anchor", value: .string(Self.anchor(title))))
+                let anchor: String = Self.anchor(title)
+                if properties.contains(where: { $0.value.references(anchor) }) {
+                    var name: String = anchor
+                    var count: Int = 1
+                    while !written.insert(name).inserted {
+                        count += 1
+                        name = "\(anchor)-\(count)"
+                    }
+                    anchors[anchor] = name
+                    object.append((key: "$anchor", value: .string(name)))
                 }
             }
             object += [
-                (key: "properties", value: .object(properties.map { (key: $0.key, value: $0.value.propertySchema.body) })),
+                (key: "properties", value: .object(properties.map { (key: $0.key, value: $0.value.propertySchema.body(referringBy: anchors, written: &written)) })),
             ]
             let required = properties.filter { !$0.value.isOptional }.map(\.key).sorted().map(JSONRepresentation.string)
             if !required.isEmpty {
@@ -257,8 +281,9 @@ extension JSONSchema {
     /// either, as ``keyValuePairs(_:keys:)`` writes it.
     init?(keyValuePairs json: JSONRepresentation) {
         guard case .array(let positions)? = json["prefixItems"], positions.count == 2,
-              json["items"] == ["anyOf": .array(positions)],
-              let keys = JSONSchema(json: positions[0]), let values = JSONSchema(json: positions[1])
+              case .object(let items)? = json["items"], items.count == 1, case .array(let options)? = json["items"]?["anyOf"], options.count == 2,
+              let keys = JSONSchema(json: positions[0]), let values = JSONSchema(json: positions[1]),
+              JSONSchema(json: options[0]) == keys, JSONSchema(json: options[1]) == values
         else { return nil }
         self = .keyValuePairs(values, keys: keys)
     }

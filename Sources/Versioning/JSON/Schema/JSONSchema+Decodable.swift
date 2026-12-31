@@ -65,13 +65,13 @@ extension JSONSchema {
     static func recording<T: Decodable>(_ type: T.Type) throws -> (
         schema: JSONSchema,
         mergeables: [JSONRepresentation.Path: any (Mergeable & Codable).Type],
-        identifiers: [JSONRepresentation.Path: JSONRepresentation.Path]
+        identifiables: [JSONRepresentation.Path: (type: any (Identifiable & Decodable).Type, idPath: JSONRepresentation.Path?)]
     ) {
         let context = SchemaRecorder.Context()
-        context.recordsIdentifiers = true
+        context.recordsIdentifiables = true
         let recorder = SchemaRecorder(codingPath: [], context: context)
         _ = try recorder.decode(type)
-        return (try recorder.schema(), context.mergeables, context.identifiers)
+        return (try recorder.schema(), context.mergeables, context.identifiables)
     }
 
     /// Decodes `type` as `init(for:)` does and returns the placeholder value,
@@ -149,15 +149,17 @@ private extension Identifiable where Self: Decodable {
 /// `schema()` assembles the tree once decoding finishes.
 private final class SchemaRecorder: Decoder {
     final class Context {
-        /// Types being recorded on the current path, to detect recursion.
-        var visiting: Set<ObjectIdentifier> = []
+        /// The types being recorded on the current path, to detect recursion, each with the name that a reference to it
+        /// uses: its own, with a `_` added when an enclosing type of another scope has the same.
+        var visiting: [ObjectIdentifier: String] = [:]
         /// The coding path of each marker handed to a ``JSONSchema/Markable``
         /// value, so a key path read from the placeholder finds its coding path.
         var markers: [UUID: [String]] = [:]
         /// Whether each scalar gets a unique placeholder, for ``JSONSchema/placeholder(for:)``.
         var usesUniqueScalars = false
         /// The placeholder of each `String` that is not unique. Not empty, as a type may trap on empty text rather
-        /// than throw, as `URLComponents` does on an empty scheme. A type that rejects it gets an empty one.
+        /// than throw, as `URLComponents` does on an empty scheme. A type that rejects it
+        /// gets another, as `construct(_:)` says.
         var text = "a"
         /// The last number handed out for a unique scalar.
         var uniqueCount = 0
@@ -175,9 +177,10 @@ private final class SchemaRecorder: Decoder {
         /// element is at index 0 and a dictionary's value at key `"*"`.
         var mergeables: [JSONRepresentation.Path: any (Mergeable & Codable).Type] = [:]
         /// Whether to find where each `Identifiable` value encodes its `id`.
-        var recordsIdentifiers = false
-        /// The path of each `Identifiable` value, with the path of its `id` inside it.
-        var identifiers: [JSONRepresentation.Path: JSONRepresentation.Path] = [:]
+        var recordsIdentifiables = false
+        /// The path of each `Identifiable` value, with its type and the path of its `id` inside it, or `nil` when
+        /// its `id` is not one value in its JSON.
+        var identifiables: [JSONRepresentation.Path: (type: any (Identifiable & Decodable).Type, idPath: JSONRepresentation.Path?)] = [:]
     }
 
     enum Kind {
@@ -253,10 +256,13 @@ extension SchemaRecorder {
         }
 
         let id = ObjectIdentifier(type)
-        guard context.visiting.insert(id).inserted else {
+        guard context.visiting[id] == nil else {
             throw unsupported("\(T.self) contains itself other than through an Optional, Array, Set or Dictionary, so no value of it can be finite.")
         }
-        defer { context.visiting.remove(id) }
+        var name = String(describing: type)
+        while context.visiting.values.contains(where: { JSONSchema.anchor($0) == JSONSchema.anchor(name) }) { name += "_" }
+        context.visiting[id] = name
+        defer { context.visiting[id] = nil }
 
         let value: T
         do {
@@ -280,16 +286,15 @@ extension SchemaRecorder {
             }
         }
         // The innermost type names an object first, so an `Optional` around it keeps its name.
-        if case .object = kind, title == nil { title = String(describing: type) }
+        if case .object = kind, title == nil { title = name }
         if let mergeable = type as? any (Mergeable & Codable).Type {
             context.mergeables[self.path] = mergeable
         }
         if let annotatable = type as? any JSONAnnotatable.Type {
             annotations += annotatable.annotations
         }
-        if context.recordsIdentifiers, let identifiable = type as? any (Identifiable & Decodable).Type,
-           let idPath = identifiable.idPath() {
-            context.identifiers[self.path] = idPath
+        if context.recordsIdentifiables, let identifiable = type as? any (Identifiable & Decodable).Type {
+            context.identifiables[self.path] = (identifiable, identifiable.idPath())
         }
         if case .array = kind, type is any SetAlgebra.Type {
             isUnique = true
@@ -321,12 +326,13 @@ extension SchemaRecorder {
                 if !context.flags.contains(path) { context.flags.append(path) }
                 return path == context.flipped ? cases[1] : first
             }
-            // A type may accept only empty text.
-            if !context.usesUniqueScalars, !context.text.isEmpty {
-                let text = context.text
-                context.text = ""
-                defer { context.text = text }
-                if let value = try? T(from: self) { return value }
+            // A type may accept only empty text, or, as `TimeZone`, `Checksum` and a path do, only text of its own kind.
+            if !context.usesUniqueScalars, context.text == "a" {
+                defer { context.text = "a" }
+                for text in ["", "GMT", Checksum(rawValue: 0).description, JSONRepresentation.Path().description] {
+                    context.text = text
+                    if let value = try? T(from: self) { return value }
+                }
             }
             // A unique placeholder may be what was rejected, so the plain ones are tried before the default.
             if !context.usesUniqueScalars, let defaultValue = (type as? any JSONDefaultable.Type)?.defaultValue as? T {
@@ -339,7 +345,7 @@ extension SchemaRecorder {
                 return defaultValue
             }
             if case .scalar = kind {
-                throw unsupported("\(T.self) rejected the recorder's placeholder value (\"a\", an empty string, zero or false). A raw-value enum can conform to CaseIterable to supply a real case, and any type to JSONDefaultable to supply its default.")
+                throw unsupported("\(T.self) rejected the recorder's placeholder value (\"a\", an empty string, \"GMT\", zero or false). A raw-value enum can conform to CaseIterable to supply a real case, and any type to JSONDefaultable to supply its default.")
             }
             if case .object(_, readsAllKeys: true) = kind {
                 throw unsupported("\(Self.listCases(of: T.self)) A type that is not an enum can conform to JSONDefaultable, whose default stands in for any value.")
@@ -362,7 +368,7 @@ extension SchemaRecorder {
         title = nil
         let inside: (JSONRepresentation.Path) -> Bool = { [path] in $0.count > path.count && $0.starts(with: path) }
         context.mergeables = context.mergeables.filter { !inside($0.key) }
-        context.identifiers = context.identifiers.filter { !inside($0.key) }
+        context.identifiables = context.identifiables.filter { !inside($0.key) }
         context.flags.removeAll(where: inside)
     }
 
@@ -575,7 +581,7 @@ private extension SchemaRecorder {
         case is Date.Type: return try scalar(.number(format: .date), Date(timeIntervalSinceReferenceDate: 0) as? T)
         case is Decimal.Type: return try scalar(.number(format: .decimal), Decimal() as? T)
         case is URL.Type: return try scalar(.string(format: .uriReference), URL(fileURLWithPath: "/") as? T)
-        case is Data.Type: return try scalar(.string(format: .base64), Data() as? T)
+        case is Data.Type: return try scalar(.string(format: .base64), Data("a".utf8) as? T)  // not empty, which `CharacterSet` traps on
         case is UUID.Type: return try scalar(.string(format: .uuid), UUID.timestamp as? T)  // version 7, so `Timestamp` accepts it
         default: return nil
         }
@@ -588,9 +594,9 @@ extension SchemaRecorder {
     /// type recorded in its place.
     func referencing<T>(_ type: T.Type) throws -> T? {
         guard let container = type as? any Holder.Type,
-              context.visiting.contains(ObjectIdentifier(container.heldType))
+              let name: String = context.visiting[ObjectIdentifier(container.heldType)]
         else { return nil }
-        let reference = SchemaRecorder.Kind.reference(JSONSchema.anchor(String(describing: container.heldType)))
+        let reference = SchemaRecorder.Kind.reference(JSONSchema.anchor(name))
         switch container.shape {
         case .optional:
             isOptional = true

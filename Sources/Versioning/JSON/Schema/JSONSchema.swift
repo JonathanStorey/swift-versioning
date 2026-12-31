@@ -124,6 +124,37 @@ extension JSONSchema {
         }
     }
 
+    /// This schema without any `.optional` or annotations around it.
+    var unwrapped: JSONSchema {
+        switch self {
+        case .optional(let wrapped), .annotated(let wrapped, _): wrapped.unwrapped
+        default: self
+        }
+    }
+
+    /// The schema of the values themselves: without optionals and annotations, and with a reference followed to the
+    /// enclosing object that `scope` holds for its anchor, or `nil` when it holds none.
+    func shape(in scope: [String: JSONSchema]?) -> JSONSchema? {
+        let shape: JSONSchema = unwrapped
+        return if case .reference(let anchor) = shape { scope?[anchor] } else { shape }
+    }
+
+    /// The schema of the value at `path`, or `nil` when the schema does not describe it.
+    func schema(at path: JSONRepresentation.Path) -> JSONSchema? {
+        var current: JSONSchema? = self
+        for segment in path {
+            current = switch (current?.unwrapped, segment) {
+            case (.object(let properties, _)?, .key(let key)): properties.first { $0.key == key }?.value
+            case (.tuple(let items)?, .index(let index)): index < items.count ? items[index] : nil
+            case let (.keyValuePairs(values, keys)?, .index(index)): index.isMultiple(of: 2) ? keys : values
+            case (.dictionary(let value, _)?, .key): value
+            case (.array(let element)?, .index), (.set(let element)?, .index): element
+            default: nil
+            }
+        }
+        return current
+    }
+
     /// The schema made optional, inside any annotations, where
     /// `JSONSchema(for:)` places them.
     var optionalized: JSONSchema {
@@ -186,10 +217,18 @@ extension JSONSchema {
 
     /// The anchor that names an object titled `title` and its references:
     /// the title with every character JSON Schema does not allow in an
-    /// anchor replaced by `_`, such as `Tree_Int_` for `Tree<Int>`.
+    /// anchor replaced by `_`, such as `Tree_Int_` for `Tree<Int>`. A `-` is replaced too, as ``json`` numbers repeated
+    /// anchors with it.
     static func anchor(_ title: String) -> String {
+        // Nearly every type's name is an anchor already.
+        if !title.isEmpty, title.utf8.allSatisfy({ byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "_"): true
+            default: false
+            }
+        }) { return title }
         let allowed = title.enumerated().map { index, character -> Character in
-            let isAllowed = character.isASCII && (character.isLetter || character == "_" || index > 0 && (character.isNumber || "-.".contains(character)))
+            let isAllowed = character.isASCII && (character.isLetter || character == "_" || index > 0 && (character.isNumber || character == "."))
             return isAllowed ? character : "_"
         }
         return String(allowed)
@@ -204,10 +243,10 @@ extension JSONSchema {
         return scope
     }
 
-    /// Whether `reference(anchor)` appears anywhere inside this schema.
-    func references(_ anchor: String) -> Bool {
+    /// Whether `reference(anchor)`, or any reference when `anchor` is `nil`, appears anywhere inside this schema.
+    func references(_ anchor: String?) -> Bool {
         switch self {
-        case .reference(let name): name == anchor
+        case .reference(let name): anchor == nil || name == anchor
         case .object(let properties, _): properties.contains { $0.value.references(anchor) }
         case .tuple(let items): items.contains { $0.references(anchor) }
         case let .keyValuePairs(values, keys): keys.references(anchor) || values.references(anchor)

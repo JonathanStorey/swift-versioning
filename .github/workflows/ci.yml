@@ -29,8 +29,8 @@ jobs:
           grep -q "Test run with .* passed" "$RUNNER_TEMP/test.log"
         env:
           JSON_SCHEMA_FIXTURES: ${{ runner.temp }}/json-schema-fixtures
-      - name: Check schemas with an independent JSON Schema 2020-12 validator
+      - name: Check schemas and patches with independent JSON Schema 2020-12 and RFC 6902 implementations
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet "jsonschema==4.23.0"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "jsonschema==4.23.0" "jsonpatch==1.33"
           "$RUNNER_TEMP/venv/bin/python" Scripts/validate-json-schemas.py "$RUNNER_TEMP/json-schema-fixtures"

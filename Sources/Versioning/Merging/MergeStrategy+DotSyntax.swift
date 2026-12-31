@@ -44,23 +44,10 @@ extension MergeStrategy {
         Self()
     }
 
-    /// ``DictionaryKeyedMerge``: a dictionary key by key, each value by its
-    /// own type.
-    public static func byKey<Key: Hashable & Codable, Element: Codable>(favoring side: KeepMerge<[Key: Element]>? = nil) -> Self
-    where Self == DictionaryKeyedMerge<Key, Element> {
-        Self(favoring: side)
-    }
-
     /// ``RangeReplaceableCollectionElementMerge``: element by element, like
     /// lines, or text character by character.
     public static func byElement<V: RangeReplaceableCollection & Sendable>(favoring side: KeepMerge<V>? = nil) -> Self
     where V.Element: Equatable, Self == RangeReplaceableCollectionElementMerge<V> {
-        Self(favoring: side)
-    }
-
-    /// ``IdentifiedElementMerge``: an array of `Identifiable` elements, each
-    /// matched by `id` and merged by its own merge.
-    public static func byID<E: Identifiable & Codable>(favoring side: KeepMerge<[E]>? = nil) -> Self where Self == IdentifiedElementMerge<E> {
         Self(favoring: side)
     }
 
@@ -69,20 +56,9 @@ extension MergeStrategy {
         Self(favoring: side)
     }
 
-    /// ``PropertyMerge``: property by property through the encoded shape,
-    /// keeping the `favoring` side only at each conflicting value.
-    public static func byProperty<V: Codable>(favoring side: KeepMerge<V>? = nil) -> Self where Self == PropertyMerge<V> {
-        Self(favoring: side)
-    }
-
     /// ``DefaultMerge``: property by property, each property by its
     /// type's own rules, keeping `side` at each conflicting value.
     public static func `default`<V: Codable>(favoring side: KeepMerge<V>? = nil) -> Self where Self == DefaultMerge<V> {
-        Self(favoring: side)
-    }
-
-    @available(*, deprecated, renamed: "default(favoring:)")
-    public static func favoring<V: Codable>(_ side: KeepMerge<V>?) -> Self where Self == DefaultMerge<V> {
         Self(favoring: side)
     }
 

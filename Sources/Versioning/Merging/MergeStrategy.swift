@@ -58,7 +58,7 @@ extension MergeStrategy where Value: Equatable {
 ///
 /// Each path is relative to the merged value, and `[]` is the whole value.
 /// A strategy for one value, such as `.sum()`, conflicts at `[]`. One that
-/// merges parts, such as `.default(favoring:)` or `.byKey()`, reports every part
+/// merges parts, such as `.default(favoring:)`, reports every part
 /// that conflicts, so an app can ask about only those.
 ///
 /// ```swift
@@ -82,19 +82,5 @@ public struct MergeConflict: Error, Hashable, Sendable {
     /// This conflict, with each path inside `path`.
     public func inside(_ path: Path) -> MergeConflict {
         MergeConflict(at: paths.map { path + $0 })
-    }
-}
-
-extension MergeConflict {
-    /// The result of `body`, or `nil` with its conflict's paths, inside
-    /// `path`, added to `paths`, so a merge can report every part that
-    /// conflicts rather than only the first.
-    static func collect<T>(into paths: inout [Path], at path: Path, _ body: () throws(MergeConflict) -> T) -> T? {
-        do throws(MergeConflict) {
-            return try body()
-        } catch {
-            paths += error.inside(path).paths
-            return nil
-        }
     }
 }

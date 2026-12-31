@@ -228,8 +228,8 @@ merge treats a tuple as one value, so two sides' positions never mix into a
 range neither wrote.
 
 `JSONSchema(for:)` reads a type by running its `init(from:)` on stand-in
-values: `""`, `0` and `false`. A type those cannot build, such as one that
-rejects empty values, is built from its `JSONDefaultable.defaultValue`
+values: `"a"`, `0` and `false`, then `""` and a few other texts where a type
+refuses `"a"`, as `TimeZone` does. A type those cannot build is built from its `JSONDefaultable.defaultValue`
 instead and records its raw type. A struct that reads its keys at run time
 records `.any` from its default. Without the conformance, such a type throws.
 
@@ -237,8 +237,9 @@ A type that holds itself through an `Optional`, `Array`, `Set` or
 `Dictionary`, such as a tree node's children, records a reference to itself
 there. The enclosing object declares `"$anchor": "Node"` and the recursive
 spot writes `"$ref": "#Node"`, both 2020-12 keywords, so the schema stays
-finite. `contains` and compatibility follow references. Merging and
-differences treat a referenced value as one without a schema.
+finite. A document that holds the same recursive type in two places numbers
+the second anchor `Node-2`, since 2020-12 wants each one unique. `contains`,
+compatibility, merging and differences all follow references.
 
 `seconds-since-2001`, `decimal` and `float` are custom formats, which 2020-12
 allows. A validator that does not know them accepts any number, and a `Date`,
@@ -357,8 +358,9 @@ A removal is a `test` of the old value, then a `remove` unless the `add` that
 follows replaces it in place. `associatedWith` links a moved or replaced
 value to its partner, and `jsonPath` appears when a key such as `"0"` would
 otherwise read as an index. Patch readers ignore both. Decoding reads these
-patches back, and throws on `replace`, `move`, `copy` or a `remove` without
-its `test`, since a difference must know every value it removes.
+patches back, and throws on `replace`, `move`, `copy`, a `remove` without its
+`test`, since a difference must know every value it removes, or a removal
+after an `add`, since a difference removes first.
 
 ## DiffableByElement
 
@@ -441,17 +443,14 @@ changed it, keep that side.
 | `BoolTrueWinsMerge` | `.trueWins()` | `Bool` | `true` if either is | no |
 | `SetAlgebraMembershipMerge` | `.byMembership()` | `Set`, any `OptionSet` | additions and removals from both | yes |
 | `SetAlgebraUnionMerge` | `.union()` | `Set`, any `OptionSet` | as membership, or every element without a base | no |
-| `DictionaryKeyedMerge` | `.byKey()` | any `Codable` `Dictionary` | key by key, each value by its own type | no |
 | `RangeReplaceableCollectionElementMerge` | `.byElement()` | arrays, `String` | element by element, like lines | yes |
 | `StringWordMerge` | `.byWord()` | `String` | word by word | yes |
-| `IdentifiedElementMerge` | `.byID()` | arrays of `Identifiable & Codable` | element by `id`, each by its own merge | no |
-| `PropertyMerge` | `.byProperty()` | any `Codable` | property by property, by the encoded shape | no |
-| `DefaultMerge` | `.default(favoring:)` | any `Codable` | property by property, each property by its type's own rules | no |
+| `DefaultMerge` | `.default(favoring:)` | any `Codable` | by the shape of the type: properties, dictionary entries and elements by `id`, each by its own type | no |
 | `RawValueMerge` | `.rawValue(_:)` | any `RawRepresentable` | its raw value, by another strategy | as that strategy |
 
 The dot syntax works wherever a strategy is expected. Each strategy that can
-conflict (`.sum()`, `.byMembership()`, `.byKey()`, `.byElement()`, `.byWord()`,
-`.byID()`, `.byProperty()` and `.default()`) holds a settable `favoring` side, kept wherever it conflicts:
+conflict (`.sum()`, `.byMembership()`, `.byElement()`, `.byWord()` and
+`.default()`) holds a settable `favoring` side, kept wherever it conflicts:
 
 ```swift
 try ours.merging(with: theirs, from: base, using: .byWord(favoring: .ours))
@@ -460,16 +459,15 @@ var strategy = StringWordMerge<String>()
 strategy.favoring = .theirs
 ```
 
-`.byProperty(favoring:)` and `.default(favoring:)` keep the side only at each
-conflicting value, and every other change from both sides. `.byProperty()` reads
-only the encoded shape. `DefaultMerge` also lets each property's type
-decide, and is what a `Codable` `Mergeable` type uses by default.
+`.default(favoring:)` keeps the side only at each conflicting value, and every
+other change from both sides.
 
 A type that merges with another version of itself conforms to `Mergeable`. A
 `Codable` type has nothing to write: it merges with `DefaultMerge`,
 field by field. Wherever both sides changed a property whose type is `Mergeable`, at any
 depth, that type's own merge decides, so a `Views` property in a `Note` sums.
-An array or set of `Identifiable` elements merges by `id`, as `.byID()` does,
+An array or set of `Identifiable` elements merges by `id`, unless an `id`
+repeats, other arrays merge like lines, other sets by membership,
 and a dictionary merges by key, whatever its key type, each value by its own
 merge. Any type can name a strategy instead, and a caller can choose one for a
 single merge:
@@ -493,34 +491,14 @@ let favoringTheirs = try ours.merging(with: theirs, from: base, using: .default(
 
 ### Merging JSON
 
-`merging(_:base:under:)` merges two `JSONRepresentation` values, guided by a
-`JSONSchema`. A value only one side changed keeps that side. Where both
-changed it, objects and dictionaries merge key by key, sets by membership and
-arrays element by element. It returns the merged value and the path of every
-conflict, where the merged value holds ours.
-
-```swift
-let (merged, conflicts) = ours.merging(theirs, base: base, under: try JSONSchema(for: Note.self))
-for path in conflicts {
-    print(path, ours[path], theirs[path])   // $.place.city "Bergen" "Tromsø"
-}
-```
-
-`PropertyMerge` does the same for a `Codable` value. It throws on a
-conflict, or keeps the named side at each one:
-
-```swift
-try PropertyMerge<Note>().merge(base: base, ours: ours, theirs: theirs)
-try PropertyMerge<Note>(favoring: .theirs).merge(base: base, ours: ours, theirs: theirs)
-```
-
 `DefaultMerge<JSONRepresentation>` merges JSON that may not decode, such as a
-newer version's. Made for a type, each `Codable` `Mergeable` value inside it
+newer version's, by the same rules as the values themselves. Made for a type, each `Codable` `Mergeable` value inside it
 merges by its own rules wherever both sides changed it, decoding only that
 value, so a `Views` counter sums even when the rest of the JSON is unreadable.
 An array of `Identifiable` elements merges by `id`, wherever the type encodes
 it. Given only a schema, or nothing, it infers the shape and matches elements
-by an `"id"` property. With a favored side it never throws. Without one, a
+by an `"id"` property. Values the type reads alike, such as a `UUID` in either
+case or a missing optional and a `null`, are no change. With a favored side it never throws. Without one, a
 conflict throws with the path of every conflict.
 
 ```swift

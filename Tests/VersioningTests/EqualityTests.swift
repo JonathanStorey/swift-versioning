@@ -146,3 +146,21 @@ private extension Array {
         }
     }
 }
+
+@Suite struct NumberEquivalenceTests {
+    @Test(arguments: [
+        ("1e300", "1e+300"), ("1e300", "10E299"), ("1.50", "15e-1"), ("0", "-0"), ("0.000e9", "0"), ("-1.0", "-1"), ("100", "1E2"),
+        ("0.0015", "1.5e-3"), ("12345678901234567890123456789012345678901234567890", "1234567890123456789012345678901234567890123456789e1"),
+    ]) func numbersThatAreEqual(lhs: String, rhs: String) {
+        #expect(JSONRepresentation.number(lhs).isEquivalent(to: .number(rhs)))
+        #expect(lhs.canonicalJSONNumber == rhs.canonicalJSONNumber)
+    }
+
+    @Test(arguments: [
+        ("1", "-1"), ("1", "10"), ("1e300", "1e301"), ("0", "1e-400"), ("0.1", "0.10000000000000000000000000000000000000000001"),
+        ("12345678901234567890123456789012345678901234567890", "12345678901234567890123456789012345678901234567891"),
+        ("1e99999999999999999999", "1e99999999999999999998"),
+    ]) func numbersThatAreNot(lhs: String, rhs: String) {
+        #expect(!JSONRepresentation.number(lhs).isEquivalent(to: .number(rhs)))
+    }
+}

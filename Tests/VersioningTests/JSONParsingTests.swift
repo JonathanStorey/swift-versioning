@@ -100,6 +100,34 @@ import Testing
         #expect(throws: DecodingError.self) { try JSONRepresentation(parsing: Data([0x22, 0x5C, 0x6E, 0xC3, 0x22])) }
     }
 
+    /// Text one or two bytes from a document reads as `JSONDecoder` reads it, or not at all. Foundation also takes a
+    /// comma before a closing bracket, a zero byte after a number and a repeated key, which RFC 8259 or the package does
+    /// not.
+    @Test func brokenDocumentsReadAsTheDecoderReadsThem() {
+        var generator = SplitMix64(seed: 9)
+        let documents = [#"{"a":[1,-0.5e+3,true,false,null,"x\u00e9\n\ud83d\ude00"],"b":{"c":""}}"#, " 12 ", #""\/\b""#, "[1e400,0.0,10]", "[\"é😀\"]"]
+        let bytes: [UInt8] = Array("{}[]\",:\\u0123456789eE+-.tfn /*\n\t\u{1F}a".utf8) + [0x80, 0xFF, 0xC0, 0xED, 0xA0]
+        for round in 0..<10000 {
+            var text = Array(documents[round % documents.count].utf8)
+            for _ in 0...Int.random(in: 0...1, using: &generator) {
+                let index = text.indices.randomElement(using: &generator)!
+                switch Int.random(in: 0..<3, using: &generator) {
+                case 0: text[index] = bytes.randomElement(using: &generator)!
+                case 1: text.insert(bytes.randomElement(using: &generator)!, at: index)
+                default: text.remove(at: index)
+                }
+            }
+            let parsed = try? JSONRepresentation(parsing: Data(text))
+            let decoded = try? JSONDecoder().decode(JSONRepresentation.self, from: Data(text))
+            let readable = String(decoding: text, as: UTF8.self)
+            if let parsed {
+                #expect(parsed == decoded, "\(readable)")
+            } else if decoded != nil {
+                #expect(readable.contains(/,\s*[\]}]/) || readable.matches(of: /"[ab]"\s*:/).count > 1, "\(readable)")
+            }
+        }
+    }
+
     @Test func nestingStopsAt512() throws {
         let allowed: String = String(repeating: "[", count: 512) + String(repeating: "]", count: 512)
         #expect(throws: Never.self) { try JSONRepresentation(parsing: allowed) }

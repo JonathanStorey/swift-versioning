@@ -32,57 +32,59 @@ private struct Code: Hashable, Codable {
 
 private let a = Item(id: 1, title: "a"), b = Item(id: 2, title: "b")
 
-@Suite struct IdentifiedElementMergeTests {
+@Suite struct IdentifiedElementTests {
     @Test func elementsMergeByIDWhereverTheyMoved() throws {
         var mine = a
         mine.done = true
         var yours = a
         yours.title = "A"
-        let merged = try IdentifiedElementMerge<Item>().merge(base: [a, b], ours: [b, mine], theirs: [yours, b])
+        let merged = try DefaultMerge<[Item]>().merge(base: [a, b], ours: [b, mine], theirs: [yours, b])
         #expect(merged == [b, Item(id: 1, title: "A", done: true)])
     }
 
     @Test func additionsFromBothSidesAreKeptInPlace() throws {
         let c = Item(id: 3, title: "c"), d = Item(id: 4, title: "d")
-        let merged = try IdentifiedElementMerge<Item>().merge(base: [a, b], ours: [a, b, c], theirs: [a, d, b])
+        let merged = try DefaultMerge<[Item]>().merge(base: [a, b], ours: [a, b, c], theirs: [a, d, b])
         #expect(merged == [a, d, b, c])
     }
 
     @Test func aRemovalStandsUnlessTheOtherSideChangedTheElement() throws {
-        #expect(try IdentifiedElementMerge<Item>().merge(base: [a, b], ours: [a, b], theirs: [a]) == [a])
+        #expect(try DefaultMerge<[Item]>().merge(base: [a, b], ours: [a, b], theirs: [a]) == [a])
         var changed = b
         changed.done = true
-        #expect(throws: MergeConflict.self) { try IdentifiedElementMerge<Item>().merge(base: [a, b], ours: [a, changed], theirs: [a]) }
-        #expect(try IdentifiedElementMerge<Item>(favoring: .ours).merge(base: [a, b], ours: [a, changed], theirs: [a]) == [a, changed])
-        #expect(try IdentifiedElementMerge<Item>(favoring: .theirs).merge(base: [a, b], ours: [a, changed], theirs: [a]) == [a])
+        #expect(throws: MergeConflict.self) { try DefaultMerge<[Item]>().merge(base: [a, b], ours: [a, changed], theirs: [a]) }
+        #expect(try DefaultMerge<[Item]>(favoring: .ours).merge(base: [a, b], ours: [a, changed], theirs: [a]) == [a, changed])
+        #expect(try DefaultMerge<[Item]>(favoring: .theirs).merge(base: [a, b], ours: [a, changed], theirs: [a]) == [a])
     }
 
     @Test func anElementBothChangedAlikeConflictsOrTakesTheFavoredSide() throws {
         var mine = a, yours = a
         mine.title = "Mine"
         yours.title = "Yours"
-        #expect(throws: MergeConflict.self) { try merged([a], [mine], [yours], using: .byID()) }
-        #expect(try merged([a], [mine], [yours], using: .byID(favoring: .theirs)) == [yours])
+        #expect(throws: MergeConflict.self) { try merged([a], [mine], [yours], using: .default()) }
+        #expect(try merged([a], [mine], [yours], using: .default(favoring: .theirs)) == [yours])
     }
 
     @Test func aMergeableElementMergesByItsOwnMerge() throws {
         let base = [Tally(id: 1, count: 3)]
-        #expect(try merged(base, [Tally(id: 1, count: 5)], [Tally(id: 1, count: 4)], using: .byID()) == [Tally(id: 1, count: 6)])
+        #expect(try merged(base, [Tally(id: 1, count: 5)], [Tally(id: 1, count: 4)], using: .default()) == [Tally(id: 1, count: 6)])
     }
 
     @Test func onlyTheirsReorderingTakesTheirOrder() throws {
         let c = Item(id: 3, title: "c"), d = Item(id: 4, title: "d")
-        #expect(try IdentifiedElementMerge<Item>().merge(base: [a, b, c], ours: [a, b, c, d], theirs: [c, a, b]) == [c, d, a, b], "Ours's addition follows c.")
-        #expect(try IdentifiedElementMerge<Item>().merge(base: [a, b, c], ours: [b, a, c], theirs: [c, a, b]) == [b, a, c], "Both reordered, so ours leads.")
+        #expect(try DefaultMerge<[Item]>().merge(base: [a, b, c], ours: [a, b, c, d], theirs: [c, a, b]) == [c, d, a, b], "Ours's addition follows c.")
+        #expect(try DefaultMerge<[Item]>().merge(base: [a, b, c], ours: [b, a, c], theirs: [c, a, b]) == [b, a, c], "Both reordered, so ours leads.")
     }
 
-    @Test func repeatedIDsConflict() {
-        #expect(throws: MergeConflict()) { try IdentifiedElementMerge<Item>().merge(base: [a], ours: [a, a], theirs: [a]) }
+    @Test func repeatedIDsMergeAsLines() throws {
+        let c = Item(id: 3, title: "c")
+        #expect(try DefaultMerge<[Item]>().merge(base: [a], ours: [a, a], theirs: [a]) == [a, a], "Only ours changed it.")
+        #expect(try DefaultMerge<[Item]>().merge(base: [a, b], ours: [a, a, b], theirs: [a, b, c]) == [a, a, b, c])
     }
 
     @Test func withoutABaseAnElementOnlyOneSideHasConflicts() throws {
-        #expect(try IdentifiedElementMerge<Item>().merge(ours: [a, b], theirs: [b, a]) == [a, b])
-        #expect(throws: MergeConflict.self) { try IdentifiedElementMerge<Item>().merge(ours: [a, b], theirs: [a]) }
+        #expect(try DefaultMerge<[Item]>().merge(ours: [a, b], theirs: [b, a]) == [a, b])
+        #expect(throws: MergeConflict.self) { try DefaultMerge<[Item]>().merge(ours: [a, b], theirs: [a]) }
     }
 }
 
