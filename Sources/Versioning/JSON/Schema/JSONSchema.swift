@@ -8,7 +8,7 @@
 ///
 /// `title` names the Swift type a schema was recorded from, such as `Note`
 /// for a struct or `Priority` for a raw-value enum. It is an annotation
-/// only: it never changes equality, hashing, compatibility or `id`, so
+/// only: it never changes equality, hashing, compatibility or the checksum, so
 /// renaming a type keeps its schema the same. ``annotated(_:_:)`` works the
 /// same way for annotations.
 public indirect enum JSONSchema: Sendable {
@@ -71,7 +71,7 @@ public indirect enum JSONSchema: Sendable {
     case reference(String)
     /// `schema` with `annotations`, such as a description or `deprecated`,
     /// written as keywords beside the schema's own. Annotations never change
-    /// equality, hashing, compatibility, merging or `id`. `JSONSchema(for:)`
+    /// equality, hashing, compatibility, merging or the checksum. `JSONSchema(for:)`
     /// records them from ``JSONAnnotatable`` types, outside any `optional`.
     case annotated(JSONSchema, Set<JSONAnnotation>)
 }

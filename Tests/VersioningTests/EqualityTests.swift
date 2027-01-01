@@ -116,7 +116,7 @@ import Testing
         #expect(nested == single)
         #expect(nested.hashValue == single.hashValue)
         #expect(nested.body == single.body)
-        #expect(nested.id == single.id)
+        #expect(nested.checksum() == single.checksum())
         #expect(JSONSchema(json: nested.body) == single)
 
         let nestedProperty: JSONSchema = .object([(key: "a", value: .optional(.optional(.integer())))])
